@@ -62,7 +62,7 @@ jobs:
         source/server/gradlew --no-daemon --init-script /tmp/cyclonedx-init.gradle.kts -p source/server cyclonedxBom
 
     - name: Upload SBOM
-      uses: eclipse-csi/workflows/upload-sbom@a5993190de939557abd37e9d7a7ecfee80660876
+      uses: eclipse-csi/workflows/upload-sbom@d2d3dbbc0a1907f41892c1698b3c6353235c87cb
       with:
         sbom-file: source/server/build/reports/cyclonedx/bom.json
         # NOTE: Upload will fail for a non-registered 'product-name'.
