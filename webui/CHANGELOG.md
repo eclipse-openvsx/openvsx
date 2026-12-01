@@ -18,6 +18,10 @@ This change log covers only the frontend library (webui) of Open VSX.
 
 - **Breaking:** `ExtensionDetailRoutes.MAIN_TARGET`, `LATEST_TARGET`, `PRE_RELEASE_TARGET`, `REVIEWS_TARGET`, `CHANGES_TARGET` and `Parameters.TARGET`, whose regex parameter never matched under React Router v6 (#2433)
 
+### Dependencies
+
+- Bump react-router from 7.18.2 to 7.18.5 (#2479)
+
 ## [1.4.0] - 2026-11-09
 
 ### Added
