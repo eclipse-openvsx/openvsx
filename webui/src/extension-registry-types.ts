@@ -648,8 +648,10 @@ export interface NameSquattingGroup {
 
 /** Where a page of collisions ended; pass it back unchanged to load the next one. */
 export interface NameSquattingCursor {
-    /** Flagged extensions listed so far. */
-    offset: number;
+    /** When the last flagged extension listed was flagged, absent on the first page. */
+    flaggedBefore?: string;
+    /** The scan that flagged the last flagged extension listed, absent on the first page. */
+    flaggedBeforeScanId?: number;
     /** The last extension listed for sharing a display name, absent until the flagged ones run out. */
     afterId?: number;
 }

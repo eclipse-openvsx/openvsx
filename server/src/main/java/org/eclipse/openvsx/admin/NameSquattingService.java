@@ -45,6 +45,7 @@ import org.eclipse.openvsx.repositories.NameSimilarityAllowRepository;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.Candidate;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.ExtensionNames;
+import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.Flagged;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.Match;
 import org.eclipse.openvsx.repositories.RepositoryService;
 import org.eclipse.openvsx.scanning.NameSimilarityCheckService;
@@ -116,13 +117,29 @@ public class NameSquattingService {
 
     /**
      * No candidate lookup starts once half the {@code budget} has passed, though every request looks at
-     * least one up so pages advance. The look-alikes found are always anchored, as cutting that short would
-     * list one under two anchors across pages.
+     * least one up so pages advance, and no look-alike is re-anchored once all of it has passed. One that
+     * is not stays under the anchor it was found from, so another page may list it under another.
      */
     NameSquattingJson.Collisions findCollisions(NameSquattingJson.Cursor cursor, int size, Duration budget)
             throws ErrorResultException {
-        var deadline = System.nanoTime() + budget.toNanos() / 2;
-        return stoppingAtTimeout(() -> lookUpCollisions(cursor, size, deadline));
+        var start = System.nanoTime();
+        var deadline = start + budget.toNanos() / 2;
+        var anchorDeadline = start + budget.toNanos();
+        var before = flaggedBefore(cursor);
+        return stoppingAtTimeout(() -> lookUpCollisions(before, cursor.afterId(), size, deadline, anchorDeadline));
+    }
+
+    private static @Nullable Flagged flaggedBefore(NameSquattingJson.Cursor cursor) throws ErrorResultException {
+        if (cursor.flaggedBefore() == null && cursor.flaggedBeforeScanId() == null) {
+            return null;
+        }
+        try {
+            return new Flagged(LocalDateTime.parse(cursor.flaggedBefore()), cursor.flaggedBeforeScanId());
+        } catch (RuntimeException exc) {
+            throw new ErrorResultException(
+                    "flaggedBefore and flaggedBeforeScanId must come from a previous page.",
+                    HttpStatus.BAD_REQUEST);
+        }
     }
 
     private static boolean passed(long deadline) {
@@ -145,14 +162,16 @@ public class NameSquattingService {
     }
 
     private NameSquattingJson.Collisions lookUpCollisions(
-            NameSquattingJson.Cursor from,
+            @Nullable Flagged flaggedBefore,
+            @Nullable Long afterIdFrom,
             int size,
-            long deadline
+            long deadline,
+            long anchorDeadline
     ) {
         var pairs = new LinkedHashMap<Long, Pair>();
         var probed = new HashSet<Long>();
-        var offset = from.offset();
-        var afterId = from.afterId();
+        var before = flaggedBefore;
+        var afterId = afterIdFrom;
         var hasMore = true;
         for (var batch = 0; batch < MAX_BATCHES && hasMore && pairs.size() < size; batch++) {
             if (batch > 0 && passed(deadline)) {
@@ -160,15 +179,15 @@ public class NameSquattingService {
             }
             var candidates = similarity.findCandidates(
                     NameSimilarityCheckService.CHECK_TYPE,
-                    offset,
+                    before,
                     afterId,
                     size,
                     check.getStatementTimeout());
             var lookedUp = collectPairs(candidates, pairs, probed, deadline);
-            // Flagged candidates come first and are counted; those sharing a display name are keyed by id.
+            // Flagged candidates come first, keyed by the failure that flagged them last; the others by id.
             for (var candidate : candidates.subList(0, lookedUp)) {
-                if (candidate.flaggedAt() != null) {
-                    offset++;
+                if (candidate.position() != null) {
+                    before = candidate.position();
                 } else {
                     afterId = candidate.extensionId();
                 }
@@ -178,7 +197,7 @@ public class NameSquattingService {
                 break;
             }
         }
-        anchorAtTheEarliest(pairs, probed);
+        anchorAtTheEarliest(pairs, probed, anchorDeadline);
 
         var lookalikeIds = pairs.keySet();
         var lookalikes = byId(similarity.findNames(lookalikeIds));
@@ -196,7 +215,10 @@ public class NameSquattingService {
                                         .map(pair -> toJson(pair, lookalikes.get(pair.lookalikeId())))
                                         .toList()))
                 .toList();
-        return new NameSquattingJson.Collisions(json, new NameSquattingJson.Cursor(offset, afterId), hasMore);
+        var next = before == null
+                ? new NameSquattingJson.Cursor(null, null, afterId)
+                : new NameSquattingJson.Cursor(before.at().toString(), before.scanId(), afterId);
+        return new NameSquattingJson.Collisions(json, next, hasMore);
     }
 
     /**
@@ -242,8 +264,9 @@ public class NameSquattingService {
     /**
      * Look up from their own side the look-alikes that were only found from their anchor's, so each sits
      * under the earliest extension it resembles whichever page found it, and pages agree on its group.
+     * None is looked up once the {@code deadline} has passed.
      */
-    private void anchorAtTheEarliest(Map<Long, Pair> pairs, Set<Long> probed) {
+    private void anchorAtTheEarliest(Map<Long, Pair> pairs, Set<Long> probed, long deadline) {
         var unprobed = pairs.keySet().stream().filter(id -> !probed.contains(id)).toList();
         if (unprobed.isEmpty()) {
             return;
@@ -253,9 +276,12 @@ public class NameSquattingService {
 
         var found = new ArrayList<Found>();
         for (var lookalikeId : unprobed) {
+            if (passed(deadline)) {
+                break;
+            }
             var lookalikeNames = names.get(lookalikeId);
             if (lookalikeNames != null) {
-                var candidate = new Candidate(lookalikeId, pairs.get(lookalikeId).flaggedAt());
+                var candidate = new Candidate(lookalikeId, pairs.get(lookalikeId).flaggedAt(), null);
                 found.addAll(lookUp(candidate, lookalikeNames, allowed.getOrDefault(lookalikeId, Set.of())));
             }
         }

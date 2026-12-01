@@ -44,7 +44,7 @@ const anchor = ext('ms-python', 'python', 'Python');
 
 const page = (lookalikes: NameSquattingLookalike[], hasMore = false): NameSquattingCollisions => ({
     groups: [{ anchor, lookalikes }],
-    next: { offset: 25, afterId: hasMore ? 7 : undefined },
+    next: { flaggedBefore: '2026-11-27T14:10:36', flaggedBeforeScanId: 25, afterId: hasMore ? 7 : undefined },
     hasMore
 });
 
@@ -77,7 +77,7 @@ describe('CollisionsTab', () => {
 
     it('says nothing was found rather than nothing matched when the server found nothing', async () => {
         mountTab({
-            getNameSquattingCollisions: vi.fn().mockResolvedValue({ groups: [], next: { offset: 0 }, hasMore: false })
+            getNameSquattingCollisions: vi.fn().mockResolvedValue({ groups: [], next: {}, hasMore: false })
         });
 
         expect(await screen.findByText('No similar names found')).toBeInTheDocument();
@@ -112,7 +112,7 @@ describe('CollisionsTab', () => {
         expect(await screen.findByText('labs.pythom')).toBeInTheDocument();
         expect(admin.getNameSquattingCollisions).toHaveBeenLastCalledWith(
             expect.anything(),
-            { offset: 25, afterId: 7 },
+            { flaggedBefore: '2026-11-27T14:10:36', flaggedBeforeScanId: 25, afterId: 7 },
             25
         );
         // the anchor of both batches stays one group

@@ -85,7 +85,7 @@ export const useNameSquattingCollisions = () => {
         queryKey: nameSquattingKeys.collisions(),
         queryFn: ({ signal, pageParam }) =>
             service.admin.getNameSquattingCollisions(signal, pageParam, COLLISIONS_BATCH_SIZE),
-        initialPageParam: { offset: 0 } as NameSquattingCursor,
+        initialPageParam: {} as NameSquattingCursor,
         getNextPageParam: lastPage => (lastPage.hasMore ? lastPage.next : undefined),
         select: mergeCollisionPages,
         retry: false

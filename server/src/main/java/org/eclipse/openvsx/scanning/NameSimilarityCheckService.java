@@ -25,6 +25,7 @@ import java.util.Set;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Service;
 
+import org.eclipse.openvsx.ExtensionProcessor;
 import org.eclipse.openvsx.entities.NameSimilarityField;
 import org.eclipse.openvsx.repositories.NameSimilarityAllowRepository;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository;
@@ -98,12 +99,13 @@ public class NameSimilarityCheckService implements PublishCheck {
         var namespaceName = scan.getNamespaceName();
         var extensionName = scan.getExtensionName();
 
-        // The scan falls back to the extension name for a package that declares no display name, and
-        // comparing that against other display names would report matches the package never claimed.
-        var displayName = scan.getExtensionDisplayName();
-        var displayNames = displayName == null || displayName.equals(extensionName)
-                ? List.<String>of()
-                : List.of(displayName);
+        // Not the scan's display name: it falls back to the extension name for a package that declares
+        // none, and comparing that against other display names would report matches it never claimed.
+        String displayName;
+        try (var processor = new ExtensionProcessor(context.extensionFile())) {
+            displayName = processor.getDeclaredDisplayName();
+        }
+        var displayNames = displayName == null ? List.<String>of() : List.of(displayName);
 
         var existing = repositories.findExtension(extensionName, namespaceName);
         var allowed = existing == null

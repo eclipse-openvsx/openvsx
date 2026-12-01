@@ -1214,11 +1214,13 @@ export class AdminServiceImpl implements AdminService {
         cursor: NameSquattingCursor,
         size: number
     ): Promise<Readonly<NameSquattingCollisions>> {
-        const query = [{ key: 'offset', value: cursor.offset }];
-        if (cursor.afterId !== undefined) {
-            query.push({ key: 'afterId', value: cursor.afterId });
-        }
-        query.push({ key: 'size', value: size });
+        // addQuery leaves out the fields the cursor does not have
+        const query = [
+            { key: 'flaggedBefore', value: cursor.flaggedBefore },
+            { key: 'flaggedBeforeScanId', value: cursor.flaggedBeforeScanId },
+            { key: 'afterId', value: cursor.afterId },
+            { key: 'size', value: size }
+        ];
         return sendRequest({
             signal,
             credentials: true,

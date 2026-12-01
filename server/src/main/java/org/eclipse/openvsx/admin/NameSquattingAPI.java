@@ -86,9 +86,12 @@ public class NameSquattingAPI {
         )
     )
     public ResponseEntity<NameSquattingJson.Collisions> getCollisions(
-            @RequestParam(defaultValue = "0")
-            @Parameter(description = "The next.offset of the previous page, 0 for the first")
-            @Min(value = 0, message = "parameter must not be negative") int offset,
+            @RequestParam(required = false)
+            @Parameter(description = "The next.flaggedBefore of the previous page, absent for the first")
+            @Nullable String flaggedBefore,
+            @RequestParam(required = false)
+            @Parameter(description = "The next.flaggedBeforeScanId of the previous page, absent for the first")
+            @Nullable Long flaggedBeforeScanId,
             @RequestParam(required = false)
             @Parameter(description = "The next.afterId of the previous page, when it has one")
             @Nullable Long afterId,
@@ -99,7 +102,10 @@ public class NameSquattingAPI {
     ) {
         admins.checkPermission(Permission.MANAGE_EXTENSIONS);
         try {
-            return ResponseEntity.ok(nameSquatting.findCollisions(new NameSquattingJson.Cursor(offset, afterId), size));
+            return ResponseEntity.ok(
+                    nameSquatting.findCollisions(
+                            new NameSquattingJson.Cursor(flaggedBefore, flaggedBeforeScanId, afterId),
+                            size));
         } catch (ErrorResultException exc) {
             throw toResponseStatus(exc);
         }

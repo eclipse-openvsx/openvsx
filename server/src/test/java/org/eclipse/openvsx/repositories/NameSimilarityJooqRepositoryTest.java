@@ -53,6 +53,7 @@ import org.eclipse.openvsx.util.TargetPlatform;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.eclipse.openvsx.jooq.Tables.NAME_SIMILARITY_ALLOW;
 
 /**
@@ -183,6 +184,17 @@ class NameSimilarityJooqRepositoryTest extends AbstractPostgresContainerTest {
         });
         assertThat(matches).extracting(Match::field)
                 .containsExactlyInAnyOrder(NameSimilarityField.NAME, NameSimilarityField.DISPLAY_NAME);
+    }
+
+    @Test
+    void longNamesDoNotMatchShortNamesFuzzily() {
+        var word = word().substring(0, 3);
+        var short_ = persistExtension(namespace(), word, word);
+
+        // From its own side, the short one only matches exactly, so it must not match fuzzily from this one.
+        var matches = find(probe("other", word + "-" + word, word + " " + word, 0.1f), short_);
+
+        assertThat(matches).isEmpty();
     }
 
     @Test
@@ -361,23 +373,24 @@ class NameSimilarityJooqRepositoryTest extends AbstractPostgresContainerTest {
         var fixture = flaggedFixture();
 
         // One failure per step, so the walk resumes inside a scan and between scans flagged at one instant.
-        var walked = repo.findCandidates(fixture.checkType(), 0, null, 100_000, TIMEOUT, 1, 1_000);
+        var walked = repo.findCandidates(fixture.checkType(), null, null, 100_000, TIMEOUT, 1, 1_000);
 
-        assertThat(ofInterest(walked, fixture)).containsExactly(
-                new Candidate(fixture.reflagged().getId(), FLAGGED),
-                new Candidate(fixture.tiedLater().getId(), FLAGGED.minusDays(1)),
-                new Candidate(fixture.tiedEarlier().getId(), FLAGGED.minusDays(1)),
-                new Candidate(fixture.manyMatches().getId(), FLAGGED.minusDays(2)),
-                new Candidate(fixture.otherCase().getId(), FLAGGED.minusDays(4)),
-                new Candidate(fixture.sharesDisplayName().getId(), null));
+        assertThat(ofInterest(walked, fixture)).extracting(Candidate::extensionId, Candidate::flaggedAt)
+                .containsExactly(
+                        tuple(fixture.reflagged().getId(), FLAGGED),
+                        tuple(fixture.tiedLater().getId(), FLAGGED.minusDays(1)),
+                        tuple(fixture.tiedEarlier().getId(), FLAGGED.minusDays(1)),
+                        tuple(fixture.manyMatches().getId(), FLAGGED.minusDays(2)),
+                        tuple(fixture.otherCase().getId(), FLAGGED.minusDays(4)),
+                        tuple(fixture.sharesDisplayName().getId(), null));
     }
 
     @Test
     void walkAndOneGoLookupAgree() {
         var fixture = flaggedFixture();
 
-        var walked = repo.findCandidates(fixture.checkType(), 0, null, 100_000, TIMEOUT, 1, 1_000);
-        var inOneGo = repo.findCandidates(fixture.checkType(), 0, null, 100_000, TIMEOUT, 1, 1);
+        var walked = repo.findCandidates(fixture.checkType(), null, null, 100_000, TIMEOUT, 1, 1_000);
+        var inOneGo = repo.findCandidates(fixture.checkType(), null, null, 100_000, TIMEOUT, 1, 1);
 
         assertThat(ofInterest(inOneGo, fixture)).isEqualTo(ofInterest(walked, fixture)).hasSize(6);
     }
@@ -386,10 +399,30 @@ class NameSimilarityJooqRepositoryTest extends AbstractPostgresContainerTest {
     void pagesThroughTheFlaggedExtensions() {
         var fixture = flaggedFixture();
 
-        var page = repo.findCandidates(fixture.checkType(), 1, null, 2, TIMEOUT, 1, 3);
+        var first = repo.findCandidates(fixture.checkType(), null, null, 1, TIMEOUT, 1, 3);
+        var page = repo.findCandidates(fixture.checkType(), first.getLast().position(), null, 2, TIMEOUT, 1, 3);
 
+        assertThat(first).extracting(Candidate::extensionId).containsExactly(fixture.reflagged().getId());
         assertThat(page).extracting(Candidate::extensionId)
                 .containsExactly(fixture.tiedLater().getId(), fixture.tiedEarlier().getId());
+    }
+
+    @Test
+    void pagesNeitherRepeatNorSkipWhenExtensionsAreFlaggedInBetween() {
+        var fixture = flaggedFixture();
+        var first = repo.findCandidates(fixture.checkType(), null, null, 2, TIMEOUT, 1, 3);
+
+        // Newly flagged, and listed already but flagged again: neither belongs after the first page.
+        var newlyFlagged = persistExtension(namespace(), "ext" + word(), word() + " Tools");
+        flag(fixture.checkType(), newlyFlagged, FLAGGED.plusDays(2), 1, false);
+        flag(fixture.checkType(), fixture.tiedLater(), FLAGGED.plusDays(2), 1, false);
+        em.flush();
+        var page = repo.findCandidates(fixture.checkType(), first.getLast().position(), null, 2, TIMEOUT, 1, 3);
+
+        assertThat(first).extracting(Candidate::extensionId)
+                .containsExactly(fixture.reflagged().getId(), fixture.tiedLater().getId());
+        assertThat(page).extracting(Candidate::extensionId)
+                .containsExactly(fixture.tiedEarlier().getId(), fixture.manyMatches().getId());
     }
 
     @Test

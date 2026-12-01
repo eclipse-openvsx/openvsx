@@ -130,12 +130,16 @@ describe('merging pages', () => {
     it('shows an anchor resembled in two batches as one group, each look-alike once', () => {
         const [first, second] = group.lookalikes;
         const merged = mergeCollisionPages({
-            pageParams: [{ offset: 0 }, { offset: 25 }],
+            pageParams: [{}, { flaggedBeforeScanId: 25 }],
             pages: [
-                { groups: [{ anchor: group.anchor, lookalikes: [first] }], next: { offset: 25 }, hasMore: true },
+                {
+                    groups: [{ anchor: group.anchor, lookalikes: [first] }],
+                    next: { flaggedBeforeScanId: 25 },
+                    hasMore: true
+                },
                 {
                     groups: [{ anchor: group.anchor, lookalikes: [first, second] }],
-                    next: { offset: 50 },
+                    next: { flaggedBeforeScanId: 50 },
                     hasMore: false
                 }
             ]

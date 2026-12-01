@@ -124,7 +124,7 @@ public class NameSimilarityJooqRepository {
     static ResultQuery<? extends Record> namesQuery(DSLContext tx, Probe probe) {
         var probed = DSL.lower(DSL.val(probe.extensionName()));
         var lowerName = DSL.lower(EXTENSION.NAME);
-        var exactOnly = probe.extensionName().length() < probe.minFuzzyLength();
+        var exactOnly = isShort(probe.extensionName(), probe);
 
         var hit = DSL.name("name_hit").fields("extension_id", "normalized").asMaterialized(
                 DSL.select(EXTENSION.ID, lowerName)
@@ -150,7 +150,10 @@ public class NameSimilarityJooqRepository {
                 .from(hit)
                 .join(EXTENSION).on(EXTENSION.ID.eq(hitId))
                 .join(NAMESPACE).on(NAMESPACE.ID.eq(EXTENSION.NAMESPACE_ID))
-                .where(exactOnly ? DSL.noCondition() : similarity.ge(probe.nameThreshold()))
+                .where(
+                        exactOnly
+                                ? DSL.noCondition()
+                                : similarity.ge(probe.nameThreshold()).and(notShort(hitNormalized, probe)))
                 .and(DSL.lower(NAMESPACE.NAME).ne(DSL.lower(DSL.val(probe.namespaceName()))))
                 .and(notExcluded(probe))
                 .orderBy(earliestFirst(probe))
@@ -160,7 +163,7 @@ public class NameSimilarityJooqRepository {
     static ResultQuery<? extends Record> displayNamesQuery(DSLContext tx, Probe probe, String displayName) {
         var probed = normalizedDisplayName(DSL.val(displayName));
         var candidate = normalizedDisplayName(EXTENSION_VERSION.DISPLAY_NAME);
-        var exactOnly = normalizeDisplayName(displayName).length() < probe.minFuzzyLength();
+        var exactOnly = isShort(normalizeDisplayName(displayName), probe);
 
         var hit = DSL.name("display_name_hit").fields("extension_id", "display_name", "normalized").asMaterialized(
                 DSL.select(EXTENSION_VERSION.EXTENSION_ID, EXTENSION_VERSION.DISPLAY_NAME, candidate)
@@ -189,7 +192,10 @@ public class NameSimilarityJooqRepository {
                 .join(EXTENSION).on(EXTENSION.ID.eq(hitId))
                 .join(NAMESPACE).on(NAMESPACE.ID.eq(EXTENSION.NAMESPACE_ID))
                 .where(EXTENSION.ACTIVE.isTrue())
-                .and(exactOnly ? DSL.noCondition() : similarity.ge(probe.displayNameThreshold()))
+                .and(
+                        exactOnly
+                                ? DSL.noCondition()
+                                : similarity.ge(probe.displayNameThreshold()).and(notShort(hitNormalized, probe)))
                 .and(DSL.lower(NAMESPACE.NAME).ne(DSL.lower(DSL.val(probe.namespaceName()))))
                 .and(notExcluded(probe))
                 .groupBy(
@@ -201,6 +207,15 @@ public class NameSimilarityJooqRepository {
                         EXTENSION.DOWNLOAD_COUNT)
                 .orderBy(earliestFirst(probe))
                 .limit(probe.limit());
+    }
+
+    private static boolean isShort(String normalized, Probe probe) {
+        return normalized.codePointCount(0, normalized.length()) < probe.minFuzzyLength();
+    }
+
+    /** A short value only matches exactly from its own side, so it must not match fuzzily from the other. */
+    private static Condition notShort(Field<String> normalized, Probe probe) {
+        return DSL.length(normalized).ge(probe.minFuzzyLength());
     }
 
     private static Condition onlyIn(Field<Long> extensionId, Probe probe) {
@@ -232,25 +247,26 @@ public class NameSimilarityJooqRepository {
      * The second kind costs a pass over every active version, so it is only looked for once a page
      * reaches past the flagged ones.
      *
-     * @param offset  where to start in the flagged extensions, unless {@code afterId} is given
+     * @param before  the last flagged extension already listed, to list those last flagged before it, or
+     *                {@code null} to start with the most recently flagged; unless {@code afterId} is given
      * @param afterId the last extension sharing a display name already listed, to list those after it
      *                and none of the flagged ones; it does not shift when extensions before it go away
      */
     @Transactional
     public List<Candidate> findCandidates(
             String checkType,
-            int offset,
+            @Nullable Flagged before,
             @Nullable Long afterId,
             int limit,
             Duration statementTimeout
     ) {
-        return findCandidates(checkType, offset, afterId, limit, statementTimeout, WALK_FIRST_CHUNK, WALK_MAX_STEPS);
+        return findCandidates(checkType, before, afterId, limit, statementTimeout, WALK_FIRST_CHUNK, WALK_MAX_STEPS);
     }
 
     @Transactional
     List<Candidate> findCandidates(
             String checkType,
-            int offset,
+            @Nullable Flagged before,
             @Nullable Long afterId,
             int limit,
             Duration statementTimeout,
@@ -259,38 +275,46 @@ public class NameSimilarityJooqRepository {
     ) {
         requireTimeout(statementTimeout);
         // Past the flagged extensions, every one of them is needed, as the shared ones exclude them.
-        var needed = afterId != null ? Integer.MAX_VALUE : (int) Math.min(Integer.MAX_VALUE, (long) offset + limit);
+        var needed = afterId != null ? Integer.MAX_VALUE : limit;
         setLocal(dsl, statementTimeout, null);
-        var flagged = walkFlagged(checkType, needed, firstChunk, maxSteps);
+        var flagged = walkFlagged(checkType, before, needed, firstChunk, maxSteps);
         if (flagged == null) {
             flagged = allFlaggedQuery(dsl, checkType).fetch(this::toCandidate);
         }
-        if (afterId == null && flagged.size() >= needed) {
-            return List.copyOf(flagged.subList(offset, needed));
+        var remaining = flagged.stream().filter(candidate -> candidate.isBefore(before)).toList();
+        if (afterId == null && remaining.size() >= needed) {
+            return List.copyOf(remaining.subList(0, needed));
         }
 
         // Short of the page, the flagged list is complete, so it is also what the shared ones exclude.
-        var candidates = afterId != null
-                ? new ArrayList<Candidate>()
-                : new ArrayList<>(flagged.subList(Math.min(offset, flagged.size()), flagged.size()));
+        var candidates = afterId != null ? new ArrayList<Candidate>() : new ArrayList<>(remaining);
         var flaggedIds = flagged.stream().map(Candidate::extensionId).toList();
         candidates.addAll(
                 sharedDisplayNameQuery(dsl, flaggedIds, afterId, limit - candidates.size())
-                        .fetch(record -> new Candidate(record.get(0, Long.class), null)));
+                        .fetch(record -> new Candidate(record.get(0, Long.class), null, null)));
         return candidates;
     }
 
     /**
      * Walk the check type's failures newest first, a growing chunk at a time, until {@code needed}
-     * flagged extensions are found or the failures run out, in which case the list holds all of them.
+     * flagged extensions last flagged before {@code before} are found or the failures run out, in which
+     * case the list holds all of them. It also holds those last flagged since {@code before}, which the
+     * shared ones must exclude too.
      *
      * @return {@code null} when {@code maxSteps} chunks were not enough
      */
-    private @Nullable List<Candidate> walkFlagged(String checkType, int needed, int firstChunk, int maxSteps) {
+    private @Nullable List<Candidate> walkFlagged(
+            String checkType,
+            @Nullable Flagged before,
+            int needed,
+            int firstChunk,
+            int maxSteps
+    ) {
         var flagged = new LinkedHashMap<Long, Candidate>();
         LocalDateTime beforeAt = null;
         Long beforeScanId = null;
         var chunk = firstChunk;
+        var found = 0;
         for (var step = 0; step < maxSteps; step++) {
             var scans = flaggedStepQuery(dsl, checkType, beforeAt, beforeScanId, chunk).fetch();
             if (scans.isEmpty()) {
@@ -300,11 +324,15 @@ public class NameSimilarityJooqRepository {
                 beforeAt = scan.get(0, LocalDateTime.class);
                 beforeScanId = scan.get(1, Long.class);
                 var extensionId = scan.get(2, Long.class);
-                if (extensionId != null) {
-                    flagged.putIfAbsent(extensionId, new Candidate(extensionId, beforeAt));
+                if (extensionId != null && !flagged.containsKey(extensionId)) {
+                    var candidate = new Candidate(extensionId, beforeAt, beforeScanId);
+                    flagged.put(extensionId, candidate);
+                    if (candidate.isBefore(before)) {
+                        found++;
+                    }
                 }
             }
-            if (flagged.size() >= needed) {
+            if (found >= needed) {
                 return List.copyOf(flagged.values());
             }
             chunk = (int) Math.min(Integer.MAX_VALUE, chunk * 2L);
@@ -377,7 +405,7 @@ public class NameSimilarityJooqRepository {
         var latestAt = latest.field("detected_at", LocalDateTime.class);
         return tx.with(scans)
                 .with(latest)
-                .select(latest.field("extension_id", Long.class), latestAt)
+                .select(latest.field("extension_id", Long.class), latestAt, latest.field("scan_id", Long.class))
                 .from(latest)
                 .orderBy(latestAt.desc(), latest.field("scan_id", Long.class).desc());
     }
@@ -446,7 +474,7 @@ public class NameSimilarityJooqRepository {
     }
 
     private Candidate toCandidate(Record record) {
-        return new Candidate(record.get(0, Long.class), record.get(1, LocalDateTime.class));
+        return new Candidate(record.get(0, Long.class), record.get(1, LocalDateTime.class), record.get(2, Long.class));
     }
 
     /** The names of the given extensions, active or not, in no particular order. */
@@ -729,8 +757,30 @@ public class NameSimilarityJooqRepository {
      *
      * @param flaggedAt when a check last flagged one of its versions, {@code null} for an extension that
      *                  only shares a display name with another namespace's
+     * @param scanId    the scan that flagged it then, which orders extensions flagged at the same instant
      */
-    public record Candidate(long extensionId, @Nullable LocalDateTime flaggedAt) {}
+    public record Candidate(long extensionId, @Nullable LocalDateTime flaggedAt, @Nullable Long scanId) {
+
+        /** Where a flagged candidate stands in the order {@link #findCandidates} lists them. */
+        public @Nullable Flagged position() {
+            return flaggedAt == null || scanId == null ? null : new Flagged(flaggedAt, scanId);
+        }
+
+        /** Whether it was last flagged before {@code position}, which every flagged one is when that is null. */
+        boolean isBefore(@Nullable Flagged position) {
+            if (position == null) {
+                return true;
+            }
+            if (flaggedAt == null || scanId == null) {
+                return false;
+            }
+            var byTime = flaggedAt.compareTo(position.at());
+            return byTime < 0 || byTime == 0 && scanId < position.scanId();
+        }
+    }
+
+    /** The failure that last flagged an extension: when, and in which scan. */
+    public record Flagged(LocalDateTime at, long scanId) {}
 
     /**
      * The names of an extension.

@@ -357,12 +357,15 @@ public class ExtensionProcessor implements AutoCloseable {
     }
 
     public String getDisplayName() {
+        var displayName = getDeclaredDisplayName();
+        return displayName != null ? displayName : getExtensionName();
+    }
+
+    /** The display name the package declares, or {@code null} when it declares none. */
+    public @Nullable String getDeclaredDisplayName() {
         loadVsixManifest();
         var displayName = vsixManifest.path(MANIFEST_METADATA).path("DisplayName").asString();
-        if (StringUtils.isBlank(displayName)) {
-            return getExtensionName();
-        }
-        return displayName;
+        return StringUtils.isBlank(displayName) ? null : displayName;
     }
 
     private List<String> getTags(int maxTags, int maxInternalTags) {

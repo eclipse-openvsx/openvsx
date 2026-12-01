@@ -12,12 +12,20 @@
  *****************************************************************************/
 package org.eclipse.openvsx.scanning;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 
 import org.eclipse.openvsx.entities.Extension;
@@ -39,6 +47,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class NameSimilarityCheckServiceTest {
+
+    @TempDir
+    Path tempDir;
 
     private final NameSimilarityCheckConfig config = mock(NameSimilarityCheckConfig.class);
     private final NameSimilarityJooqRepository similarity = mock(NameSimilarityJooqRepository.class);
@@ -68,14 +79,14 @@ class NameSimilarityCheckServiceTest {
     }
 
     @Test
-    void passesWithoutMatches() {
+    void passesWithoutMatches() throws IOException {
         when(similarity.findSimilar(any())).thenReturn(List.of());
 
         assertThat(check.check(context("pythonn-tools", "python", "Python")).passed()).isTrue();
     }
 
     @Test
-    void probesTheScannedNamesWithTheConfiguredThresholds() {
+    void probesTheScannedNamesWithTheConfiguredThresholds() throws IOException {
         when(similarity.findSimilar(any())).thenReturn(List.of());
 
         check.check(context("pythonn-tools", "python", "Python Tools"));
@@ -95,10 +106,10 @@ class NameSimilarityCheckServiceTest {
     }
 
     @Test
-    void leavesOutTheDisplayNameTheScanFellBackTo() {
+    void leavesOutTheDisplayNameWhenThePackageDeclaresNone() throws IOException {
         when(similarity.findSimilar(any())).thenReturn(List.of());
 
-        check.check(context("pythonn-tools", "python", "python"));
+        check.check(context("pythonn-tools", "python", null));
 
         var probe = ArgumentCaptor.forClass(Probe.class);
         verify(similarity).findSimilar(probe.capture());
@@ -106,7 +117,18 @@ class NameSimilarityCheckServiceTest {
     }
 
     @Test
-    void flagsEachMatchedExtensionOnceWithItsClosestMatch() {
+    void probesADeclaredDisplayNameEqualToTheExtensionName() throws IOException {
+        when(similarity.findSimilar(any())).thenReturn(List.of());
+
+        check.check(context("pythonn-tools", "python-tools", "python-tools"));
+
+        var probe = ArgumentCaptor.forClass(Probe.class);
+        verify(similarity).findSimilar(probe.capture());
+        assertThat(probe.getValue().displayNames()).containsExactly("python-tools");
+    }
+
+    @Test
+    void flagsEachMatchedExtensionOnceWithItsClosestMatch() throws IOException {
         when(similarity.findSimilar(any())).thenReturn(
                 List.of(
                         match(1, NameSimilarityField.NAME, "python", "python", 1f, true),
@@ -124,7 +146,7 @@ class NameSimilarityCheckServiceTest {
     }
 
     @Test
-    void excludesExtensionsAllowedAlongsideAnExistingExtension() {
+    void excludesExtensionsAllowedAlongsideAnExistingExtension() throws IOException {
         var existing = mock(Extension.class);
         when(existing.getId()).thenReturn(99L);
         when(repositories.findExtension("python", "pyext-labs")).thenReturn(existing);
@@ -141,12 +163,24 @@ class NameSimilarityCheckServiceTest {
         assertThat(probe.getValue().excludedExtensionIds()).containsExactly(1L);
     }
 
-    private static PublishCheck.Context context(String namespace, String name, String displayName) {
+    /** A scan and package of the extension, which declares {@code displayName} unless it is null. */
+    private PublishCheck.Context context(String namespace, String name, @Nullable String displayName)
+            throws IOException {
         var scan = new ExtensionScan();
         scan.setNamespaceName(namespace);
         scan.setExtensionName(name);
-        scan.setExtensionDisplayName(displayName);
-        return new PublishCheck.Context(scan, mock(TempFile.class), new UserData());
+        scan.setExtensionDisplayName(displayName != null ? displayName : name);
+
+        var file = tempDir.resolve(name + "-" + System.nanoTime() + ".vsix");
+        try (var zip = new ZipOutputStream(Files.newOutputStream(file))) {
+            zip.putNextEntry(new ZipEntry("extension.vsixmanifest"));
+            var metadata = displayName == null ? "" : "<DisplayName>" + displayName + "</DisplayName>";
+            zip.write(
+                    ("<PackageManifest><Metadata>" + metadata + "</Metadata></PackageManifest>")
+                            .getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        return new PublishCheck.Context(scan, new TempFile(file), new UserData());
     }
 
     private static Match match(
