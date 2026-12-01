@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as semver from 'semver';
 import { Registry, Extension, Versions } from "./registry";
-import { matchExtensionId, addEnvOptions, rejectError, StatusError } from './util';
+import { matchExtensionId, addEnvOptions, StatusError } from './util';
 import { GetOptions } from './get-options';
 
 const VERSION_PAGE_SIZE = 100;
@@ -52,11 +52,7 @@ async function findMatchingVersion(registry: Registry, extension: Extension, con
     const versions = Object.keys(extension.allVersions).filter(version => !isAlias(extension, version));
     const version = semver.maxSatisfying(versions, constraint);
     if (version) {
-        try {
-            return await registry.getJson(new URL(extension.allVersions[version]));
-        } catch (err) {
-            return rejectError(err);
-        }
+        return registry.getJson(new URL(extension.allVersions[version]));
     }
     // allVersions only lists the highest versions the server returns, so look further back.
     const allVersions = await getAllVersions(registry, extension, target);
