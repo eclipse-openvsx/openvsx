@@ -94,7 +94,7 @@ describe('verify', () => {
         packageBytes: Buffer,
         options: { tamperSignature?: boolean; wrongKey?: boolean; unsigned?: boolean } = {}
     ): Promise<RegistryStub> {
-        const metadataPath = `/api/${manifest.publisher}/${manifest.name}`;
+        const metadataPath = `/api/${manifest.publisher}/${manifest.name}/${manifest.version}`;
         // The stub reads from this object at request time, so its routes can still be filled in
         // with URLs pointing back at the stub itself after the server has actually started.
         const routes: Record<string, { body: Buffer | string; contentType?: string }> = {};
@@ -160,7 +160,7 @@ describe('verify', () => {
             .rejects.toThrow('foo.bar v1.0.0 does not match the version published to');
     });
 
-    it('resolves the package\'s own version via allVersions when it is not the latest', async () => {
+    it('verifies a version that the latest metadata does not list in allVersions', async () => {
         const manifest = { publisher: 'foo', name: 'bar', version: '1.0.0' };
         const pkg = await givenVsixPackage(manifest);
 
@@ -173,13 +173,14 @@ describe('verify', () => {
         const stub = await startRegistryStub(routes);
         stubs.push(stub);
 
+        // allVersions only lists the newest versions, so an older one is missing from it.
         routes['/api/foo/bar'] = {
             body: JSON.stringify({
                 namespace: 'foo',
                 name: 'bar',
-                version: '2.0.0', // the "latest" version - not the one we're verifying
+                version: '200.0.0',
                 files: {},
-                allVersions: { '1.0.0': `${stub.url}/api/foo/bar/1.0.0`, '2.0.0': `${stub.url}/api/foo/bar` }
+                allVersions: { '200.0.0': `${stub.url}/api/foo/bar/200.0.0` }
             })
         };
         routes['/api/foo/bar/1.0.0'] = {
@@ -217,7 +218,7 @@ describe('verify', () => {
         };
         const stub = await startRegistryStub(routes);
         stubs.push(stub);
-        for (const [metadataPath, target] of [['/api/foo/bar', 'universal'], ['/api/foo/bar/darwin-arm64', 'darwin-arm64']]) {
+        for (const [metadataPath, target] of [['/api/foo/bar/1.0.0', 'universal'], ['/api/foo/bar/darwin-arm64/1.0.0', 'darwin-arm64']]) {
             routes[metadataPath] = {
                 body: JSON.stringify({
                     namespace: 'foo',
