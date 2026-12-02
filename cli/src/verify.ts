@@ -19,6 +19,7 @@ import { readVSIXPackage, readZip } from './zip';
 import { VerifyOptions } from './verify-options';
 
 const SIGNATURE_ENTRY = '.signature.sig';
+const VSIX_MANIFEST_ENTRY = 'extension.vsixmanifest';
 
 /**
  * Verifies a downloaded .vsix package's signature against the registry's public key, the same way
@@ -34,7 +35,8 @@ export async function verify(options: VerifyOptions): Promise<void> {
     const namespace = manifest.publisher;
     const extensionName = manifest.name;
 
-    const latest = await registry.getMetadata(namespace, extensionName, options.target);
+    const target = options.target ?? await readTargetPlatform(options.packagePath);
+    const latest = await registry.getMetadata(namespace, extensionName, target);
     if (latest.error) {
         throw new Error(latest.error);
     }
@@ -79,6 +81,12 @@ async function resolveVersion(registry: Registry, extension: Extension, version:
         throw new Error(`${extension.namespace}.${extension.name} has no published version '${version}'.`);
     }
     return registry.getJson(new URL(versionUrl));
+}
+
+async function readTargetPlatform(packagePath: string): Promise<string | undefined> {
+    const entries = await readZip(packagePath, name => name === VSIX_MANIFEST_ENTRY);
+    const vsixManifest = entries.get(VSIX_MANIFEST_ENTRY)?.toString('utf-8');
+    return vsixManifest?.match(/<Identity\b[^>]*\bTargetPlatform="([^"]+)"/)?.[1];
 }
 
 async function downloadSignature(registry: Registry, url: string): Promise<Buffer> {

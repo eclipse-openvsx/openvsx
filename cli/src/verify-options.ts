@@ -19,7 +19,7 @@ export interface VerifyOptions extends RegistryOptions {
      */
     packagePath: string;
     /**
-     * Target platform. Defaults to universal.
+     * Target platform. Defaults to the package's own target platform.
      */
     target?: string;
 }

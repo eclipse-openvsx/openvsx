@@ -197,6 +197,43 @@ describe('verify', () => {
         expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('This package is identical to foo.bar v1.0.0'));
     });
 
+    it('verifies against the target platform recorded in the package', async () => {
+        const manifest = { publisher: 'foo', name: 'bar', version: '1.0.0' };
+        const vsixManifest = '<PackageManifest><Metadata>'
+            + '<Identity Language="en-US" Id="bar" Version="1.0.0" Publisher="foo" TargetPlatform="darwin-arm64"/>'
+            + '</Metadata></PackageManifest>';
+        const zip = await buildZip({
+            'extension.vsixmanifest': Buffer.from(vsixManifest),
+            'extension/package.json': Buffer.from(JSON.stringify(manifest))
+        });
+        const pkgPath = writeTempFile(zip, '.vsix');
+        const universal = signPackage(Buffer.from('universal package'));
+        const darwinArm64 = signPackage(zip);
+        const routes: Record<string, { body: Buffer | string; contentType?: string }> = {
+            '/sigzip/universal': { body: await buildZip({ '.signature.sig': universal.signature }), contentType: 'application/octet-stream' },
+            '/publickey/universal': { body: universal.publicKeyPem, contentType: 'text/plain' },
+            '/sigzip/darwin-arm64': { body: await buildZip({ '.signature.sig': darwinArm64.signature }), contentType: 'application/octet-stream' },
+            '/publickey/darwin-arm64': { body: darwinArm64.publicKeyPem, contentType: 'text/plain' }
+        };
+        const stub = await startRegistryStub(routes);
+        stubs.push(stub);
+        for (const [metadataPath, target] of [['/api/foo/bar', 'universal'], ['/api/foo/bar/darwin-arm64', 'darwin-arm64']]) {
+            routes[metadataPath] = {
+                body: JSON.stringify({
+                    namespace: 'foo',
+                    name: 'bar',
+                    version: '1.0.0',
+                    files: { signature: `${stub.url}/sigzip/${target}`, publicKey: `${stub.url}/publickey/${target}` },
+                    allVersions: { '1.0.0': `${stub.url}${metadataPath}` }
+                })
+            };
+        }
+
+        await verify({ packagePath: pkgPath, registryUrl: stub.url });
+
+        expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('This package is identical to foo.bar v1.0.0'));
+    });
+
     it('fails fast when the version is not signed by the registry', async () => {
         const manifest = { publisher: 'foo', name: 'bar', version: '1.0.0' };
         const pkg = await givenVsixPackage(manifest);
