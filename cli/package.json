@@ -80,7 +80,8 @@
         "load-extensions": "node scripts/load-test-extensions.js"
     },
     "resolutions": {
-        "@azure/msal-node": "^7.1.1"
+        "@azure/msal-node": "^7.1.1",
+        "node-gyp": "link:./.yarn/stubs/node-gyp"
     },
     "packageManager": "yarn@4.18.1"
 }
