@@ -4,6 +4,7 @@
 !.yarn/plugins
 !.yarn/releases
 !.yarn/sdks
+!.yarn/stubs
 !.yarn/versions
 /dist/
 /lib/
