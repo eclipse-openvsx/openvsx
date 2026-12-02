@@ -73,6 +73,7 @@ module.exports = function (argv: string[]): void {
         .action((extensionFile: string, { target, packagePath, baseContentUrl, baseImagesUrl, yarn, followSymlinks, preRelease, allowMissingRepository, dependencies, skipDuplicate, packageVersion, trustedPublishing, idToken, oidcAudience, registrationCode }) => {
             if (extensionFile !== undefined && packagePath !== undefined) {
                 console.error('\u274c  Please specify either a package file or a package path, but not both.\n');
+                process.exitCode = 1;
                 publishCmd.help();
             }
             const { registryUrl, pat, debug } = program.opts();

@@ -170,6 +170,13 @@ describe('main', () => {
         expect(stdout).toContain('Usage: ovsx <command> [options]');
     });
 
+    it('fails with a nonzero exit when publish is given both a package file and a package path', () => {
+        expect(() => run('publish', 'ext.vsix', '-i', 'other.vsix')).toThrow(new ExitError(1));
+        expect(stderr).toContain('Please specify either a package file or a package path, but not both.');
+        expect(stdout).toContain('Usage: ovsx publish [options] [extension.vsix]');
+        expect(publish).not.toHaveBeenCalled();
+    });
+
     it('fails with a nonzero exit when given more arguments than a command accepts', () => {
         expect(() => run('show', 'redhat.java', 'extra')).toThrow(new ExitError(1));
         expect(stderr).toContain("too many arguments for 'show'");
