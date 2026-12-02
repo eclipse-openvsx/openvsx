@@ -34,7 +34,7 @@ interface RegistryStub {
  * Stands in for the registry's extension metadata endpoint plus the signature/public-key file
  * downloads it points to.
  */
-async function startRegistryStub(routes: Record<string, { body: Buffer | string; contentType?: string }>): Promise<RegistryStub> {
+async function startRegistryStub(routes: Record<string, { body: Buffer | string; contentType?: string; status?: number }>): Promise<RegistryStub> {
     const server = http.createServer((req, res) => {
         const url = new URL(req.url ?? '/', 'http://127.0.0.1');
         const route = routes[url.pathname];
@@ -43,7 +43,7 @@ async function startRegistryStub(routes: Record<string, { body: Buffer | string;
             res.end();
             return;
         }
-        res.writeHead(200, { 'Content-Type': route.contentType ?? 'application/json' });
+        res.writeHead(route.status ?? 200, { 'Content-Type': route.contentType ?? 'application/json' });
         res.end(route.body);
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -173,7 +173,7 @@ describe('verify', () => {
         const stub = await startRegistryStub(routes);
         stubs.push(stub);
 
-        // allVersions only lists the newest versions, so an older one is missing from it.
+        // Never fetched: it shows the latest metadata, whose allVersions lists only the newest versions.
         routes['/api/foo/bar'] = {
             body: JSON.stringify({
                 namespace: 'foo',
@@ -242,5 +242,17 @@ describe('verify', () => {
 
         await expect(verify({ packagePath: pkg.path, registryUrl: registry.url }))
             .rejects.toThrow('foo.bar v1.0.0 is not signed by the registry - there is nothing to verify.');
+    });
+
+    it('reports the registry\'s error when the version is not published', async () => {
+        const manifest = { publisher: 'foo', name: 'bar', version: '1.0.0' };
+        const pkg = await givenVsixPackage(manifest);
+        const stub = await startRegistryStub({
+            '/api/foo/bar/1.0.0': { status: 404, body: JSON.stringify({ error: 'Extension not found: foo.bar 1.0.0' }) }
+        });
+        stubs.push(stub);
+
+        await expect(verify({ packagePath: pkg.path, registryUrl: stub.url }))
+            .rejects.toThrow('Extension not found: foo.bar 1.0.0');
     });
 });
