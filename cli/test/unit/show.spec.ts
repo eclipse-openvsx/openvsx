@@ -25,6 +25,7 @@ interface RegistryStub {
     url: string;
     metadataRequests: ShowRequest[];
     versionRequests: ShowRequest[];
+    countRequests: ShowRequest[];
     close: () => Promise<void>;
 }
 
@@ -52,20 +53,26 @@ const extension = {
     preRelease: false
 };
 
-/** Stands in for `/api/{namespace}/{extension}` plus the version-reference listing. */
+/**
+ * Stands in for `/api/{namespace}/{extension}` plus the version-reference and version listings.
+ * The version listing answers 404 unless `count` is given.
+ */
 async function startRegistryStub(
     metadata: { status?: number; body?: unknown } = {},
-    versions: { status?: number; body?: unknown } = {}
+    versions: { status?: number; body?: unknown } = {},
+    count: { status?: number; body?: unknown } = { status: 404, body: { error: 'Not found' } }
 ): Promise<RegistryStub> {
     const metadataRequests: ShowRequest[] = [];
     const versionRequests: ShowRequest[] = [];
+    const countRequests: ShowRequest[] = [];
     const defaultVersions = { offset: 0, totalSize: 1, versions: [{ version: '1.2.0', targetPlatform: 'universal' }] };
     const server = http.createServer((req, res) => {
         const url = new URL(req.url ?? '/', 'http://127.0.0.1');
         const request = { pathname: url.pathname, query: url.searchParams };
         const isVersions = url.pathname.endsWith('/version-references');
-        (isVersions ? versionRequests : metadataRequests).push(request);
-        const stub = isVersions ? versions : metadata;
+        const isCount = url.pathname.endsWith('/versions');
+        (isVersions ? versionRequests : isCount ? countRequests : metadataRequests).push(request);
+        const stub = isVersions ? versions : isCount ? count : metadata;
         res.writeHead(stub.status ?? 200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(stub.body ?? (isVersions ? defaultVersions : extension)));
     });
@@ -75,6 +82,7 @@ async function startRegistryStub(
         url: `http://127.0.0.1:${port}`,
         metadataRequests,
         versionRequests,
+        countRequests,
         close: () => new Promise<void>(resolve => server.close(() => resolve()))
     };
 }
@@ -95,9 +103,10 @@ describe('show', () => {
 
     async function givenRegistry(
         metadata?: { status?: number; body?: unknown },
-        versions?: { status?: number; body?: unknown }
+        versions?: { status?: number; body?: unknown },
+        count?: { status?: number; body?: unknown }
     ): Promise<RegistryStub> {
-        const stub = await startRegistryStub(metadata, versions);
+        const stub = await startRegistryStub(metadata, versions, count);
         stubs.push(stub);
         return stub;
     }
@@ -249,6 +258,7 @@ describe('show', () => {
         await show({ extensionId: 'redhat.java', target: 'linux-x64', registryUrl: registry.url });
 
         expect(registry.versionRequests[0].pathname).toBe('/api/redhat/java/linux-x64/version-references');
+        expect(registry.countRequests[0].pathname).toBe('/api/redhat/java/linux-x64/versions');
     });
 
     // Number(undefined) is NaN, which printed "NaN reviews".
@@ -273,6 +283,30 @@ describe('show', () => {
         expect(output()).toContain('... and 3 more');
     });
 
+    // The first page of version references holds only the newest 100 version/target-platform
+    // pairs, so the versions left out are counted from the version listing instead.
+    it('counts the versions left out beyond the first page', async () => {
+        const firstPage = Array.from({ length: 100 }, (_, i) => ({ version: `1.0.${i}` }));
+        const registry = await givenRegistry(
+            {},
+            { body: { offset: 0, totalSize: 170, versions: firstPage } },
+            { body: { offset: 0, totalSize: 170, versions: { '1.0.99': 'url' } } }
+        );
+        await show({ extensionId: 'redhat.java', registryUrl: registry.url });
+        expect(registry.versionRequests).toHaveLength(1);
+        expect(registry.countRequests[0].pathname).toBe('/api/redhat/java/versions');
+        expect(registry.countRequests[0].query.get('size')).toBe('1');
+        expect(output()).toContain('... and 164 more');
+    });
+
+    it('counts the versions left out from the first page when the version listing fails', async () => {
+        const firstPage = Array.from({ length: 100 }, (_, i) => ({ version: `1.0.${i}` }));
+        const registry = await givenRegistry({}, { body: { offset: 0, totalSize: 170, versions: firstPage } });
+        await show({ extensionId: 'redhat.java', registryUrl: registry.url });
+        expect(registry.countRequests).toHaveLength(1);
+        expect(output()).toContain('... and 94 more');
+    });
+
     it('lists every version with --all-versions', async () => {
         const refs = Array.from({ length: 9 }, (_, i) => ({ version: `1.0.${i}` }));
         const registry = await givenRegistry({}, { body: { offset: 0, totalSize: 9, versions: refs } });
@@ -282,6 +316,7 @@ describe('show', () => {
         const printed = output();
         expect(printed).not.toContain('more (pass --all-versions');
         expect(printed).toContain('1.0.8');
+        expect(registry.countRequests).toHaveLength(0);
     });
 
     // totalSize counts version/target-platform pairs rather than versions, so paging has to run off
