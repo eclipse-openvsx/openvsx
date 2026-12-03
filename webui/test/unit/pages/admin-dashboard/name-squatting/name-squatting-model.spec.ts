@@ -149,6 +149,35 @@ describe('merging pages', () => {
         expect(merged[0].lookalikes.map(lookalike => lookalike.extension.namespace)).toEqual(['pyth0n', 'labs']);
     });
 
+    // A look-alike not re-anchored before the time budget ran out can come back under another anchor.
+    it('shows a look-alike listed under two anchors only under the first', () => {
+        const [first, second] = group.lookalikes;
+        const otherAnchor = ext('other', 'python', 'Python');
+        const merged = mergeCollisionPages({
+            pageParams: [{}, { flaggedBeforeScanId: 25 }],
+            pages: [
+                {
+                    groups: [{ anchor: group.anchor, lookalikes: [first] }],
+                    next: { flaggedBeforeScanId: 25 },
+                    hasMore: true
+                },
+                {
+                    groups: [
+                        { anchor: otherAnchor, lookalikes: [first] },
+                        { anchor: ext('third', 'python3'), lookalikes: [first, second] }
+                    ],
+                    next: { flaggedBeforeScanId: 50 },
+                    hasMore: false
+                }
+            ]
+        });
+
+        expect(merged.map(g => [g.anchor.namespace, g.lookalikes.map(l => l.extension.namespace)])).toEqual([
+            ['ms-python', ['pyth0n']],
+            ['third', ['labs']]
+        ]);
+    });
+
     it('shows an allowed extension split across two pages once', () => {
         const allow = (id: number) => ({
             id,

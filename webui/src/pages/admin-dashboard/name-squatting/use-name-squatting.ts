@@ -39,20 +39,32 @@ export const nameSquattingKeys = {
 export const extensionId = (extension: Pick<NameSquattingExtension, 'namespace' | 'name'>): string =>
     `${extension.namespace}.${extension.name}`;
 
-/** Joins the batches into one list; an anchor resembled in two batches is shown as one group. */
+/**
+ * Joins the batches into one list; an anchor resembled in two batches is shown as one group, and each
+ * look-alike only under the first anchor it was listed with, as one not re-anchored in time can come
+ * back under another.
+ */
 export const mergeCollisionPages = (
     data: InfiniteData<NameSquattingCollisions, NameSquattingCursor>
 ): NameSquattingGroup[] => {
     const groups = new Map<string, NameSquattingGroup>();
+    const seen = new Set<string>();
     for (const group of data.pages.flatMap(page => page.groups)) {
+        const lookalikes = group.lookalikes.filter(lookalike => {
+            const id = extensionId(lookalike.extension);
+            if (seen.has(id)) {
+                return false;
+            }
+            seen.add(id);
+            return true;
+        });
         const key = extensionId(group.anchor);
         const existing = groups.get(key);
-        if (!existing) {
-            groups.set(key, { anchor: group.anchor, lookalikes: [...group.lookalikes] });
-            continue;
+        if (existing) {
+            existing.lookalikes.push(...lookalikes);
+        } else if (lookalikes.length > 0) {
+            groups.set(key, { anchor: group.anchor, lookalikes });
         }
-        const seen = new Set(existing.lookalikes.map(lookalike => extensionId(lookalike.extension)));
-        existing.lookalikes.push(...group.lookalikes.filter(lookalike => !seen.has(extensionId(lookalike.extension))));
     }
     return [...groups.values()];
 };
