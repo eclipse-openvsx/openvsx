@@ -31,7 +31,7 @@ import { DelayedLoadIndicator } from '../../../components/delayed-load-indicator
 import { Timestamp } from '../../../components/timestamp';
 import { TrustedPublisher, TrustedPublisherProvider } from '../../../extension-registry-types';
 import { TrustedPublisherProviderIcon } from './trusted-publisher-provider-icon';
-import { findRegistrationPathPair, orderRegistrationKeys } from './registration-fields';
+import { isRegistrationCodeExpired, registrationSummary } from './registration-fields';
 
 const PublisherRow = styled(Box)(({ theme }) => ({
     display: 'flex',
@@ -39,18 +39,6 @@ const PublisherRow = styled(Box)(({ theme }) => ({
     gap: theme.spacing(2),
     padding: theme.spacing(2)
 }));
-
-// e.g. "octocat/my-repo · workflow: release.yml · environment: prod"
-const registrationSummary = (registration: { [key: string]: string }): string => {
-    const reg = registration ?? {};
-    const keys = orderRegistrationKeys(Object.keys(reg)).filter(key => reg[key]?.trim());
-    const pair = findRegistrationPathPair(keys);
-    const path = pair?.map(key => reg[key]).join('/');
-    const fields = keys.filter(key => !pair?.includes(key)).map(key => `${key}: ${reg[key]}`);
-    return [path, ...fields].filter(Boolean).join(' · ');
-};
-
-const isExpired = (expiry?: string): boolean => expiry !== undefined && Date.parse(expiry) < Date.now();
 
 export interface PublisherListProps {
     publishers: TrustedPublisher[];
@@ -123,7 +111,7 @@ export const PublisherList: FunctionComponent<PublisherListProps> = props => {
                                         ) : null}
                                         {publisher.pending ? (
                                             <Typography variant='body2' color='warning.main'>
-                                                {isExpired(publisher.registrationCodeExpiry) ? (
+                                                {isRegistrationCodeExpired(publisher.registrationCodeExpiry) ? (
                                                     'Pending: the registration code has expired. Delete this registration and register it again.'
                                                 ) : (
                                                     <>

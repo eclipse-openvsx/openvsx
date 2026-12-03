@@ -55,6 +55,9 @@ import {
     TrustedPublisherList,
     TrustedPublisherRequest,
     TrustedPublisherStatus,
+    TrustedPublisherSearchParams,
+    TrustedPublisherSearchResult,
+    AdminTrustedPublishing,
     ConsistencyCheckList,
     ConsistencyFindingList,
     SearchExplain,
@@ -604,6 +607,13 @@ export interface AdminService {
     ): Promise<Readonly<UserSearchResult>>;
     getPermissions(signal: AbortSignal): Promise<Readonly<{ value: string; label: string }[]>>;
     updateUserAccess(provider: string, login: string, access: UserAccess): Promise<Readonly<SuccessResult>>;
+    /** Trusted publishers of the whole registry, a page at a time. */
+    getTrustedPublishers(
+        signal: AbortSignal,
+        params: TrustedPublisherSearchParams
+    ): Promise<Readonly<TrustedPublisherSearchResult>>;
+    /** How trusted publishing is set up: whether it is on, and each provider's state and registration counts. */
+    getTrustedPublishingOverview(signal: AbortSignal): Promise<Readonly<AdminTrustedPublishing>>;
     revokePublisherContributions(provider: string, login: string): Promise<Readonly<SuccessResult>>;
     reinstatePublisherAgreement(provider: string, login: string): Promise<Readonly<SuccessResult>>;
     revokeAccessTokens(provider: string, login: string): Promise<Readonly<SuccessResult>>;
@@ -868,6 +878,35 @@ export class AdminServiceImpl implements AdminService {
             signal,
             credentials: true,
             endpoint: createAbsoluteURL([this.registry.serverUrl, 'admin', 'api', 'permissions'])
+        });
+    }
+
+    async getTrustedPublishers(
+        signal: AbortSignal,
+        params: TrustedPublisherSearchParams
+    ): Promise<Readonly<TrustedPublisherSearchResult>> {
+        const query = [
+            { key: 'namespace', value: params.namespace },
+            { key: 'extension', value: params.extension },
+            { key: 'repository', value: params.repository },
+            { key: 'provider', value: params.provider },
+            { key: 'status', value: params.status },
+            { key: 'sort', value: params.sort },
+            { key: 'page', value: params.page },
+            { key: 'size', value: params.size }
+        ];
+        return sendRequest({
+            signal,
+            credentials: true,
+            endpoint: createAbsoluteURL([this.registry.serverUrl, 'admin', 'trusted-publishers'], query)
+        });
+    }
+
+    async getTrustedPublishingOverview(signal: AbortSignal): Promise<Readonly<AdminTrustedPublishing>> {
+        return sendRequest({
+            signal,
+            credentials: true,
+            endpoint: createAbsoluteURL([this.registry.serverUrl, 'admin', 'trusted-publishers', 'overview'])
         });
     }
 

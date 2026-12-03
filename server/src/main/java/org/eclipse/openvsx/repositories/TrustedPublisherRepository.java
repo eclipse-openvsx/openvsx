@@ -13,6 +13,8 @@
 package org.eclipse.openvsx.repositories;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.List;
 
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -30,6 +32,12 @@ public interface TrustedPublisherRepository extends Repository<TrustedPublisher,
     Streamable<TrustedPublisher> findByExtension_NamespaceAndCreatedBy(Namespace namespace, UserData createdBy);
 
     TrustedPublisher findById(long id);
+
+    @Query(
+        "select tp from TrustedPublisher tp join fetch tp.extension e join fetch e.namespace join fetch tp.createdBy"
+                + " where tp.id in ?1"
+    )
+    List<TrustedPublisher> findByIdIn(Collection<Long> ids);
 
     void delete(TrustedPublisher trustedPublisher);
 

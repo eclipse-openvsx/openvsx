@@ -14,8 +14,11 @@
 import { describe, expect, it } from 'vitest';
 import {
     findRegistrationPathPair,
+    isRegistrationCodeExpired,
     orderRegistrationKeys,
-    providerKind
+    providerKind,
+    registrationParts,
+    registrationSummary
 } from '../../../../../src/pages/user/trusted-publishing/registration-fields';
 
 describe('providerKind', () => {
@@ -64,5 +67,41 @@ describe('findRegistrationPathPair', () => {
 
     it('returns undefined when a pair is incomplete', () => {
         expect(findRegistrationPathPair(['owner', 'workflow'])).toBeUndefined();
+    });
+});
+
+describe('registrationParts', () => {
+    it('splits off the repository path from the other fields', () => {
+        expect(registrationParts({ workflow: 'release.yml', repo: 'vsx', owner: 'octo' })).toEqual({
+            path: 'octo/vsx',
+            fields: ['workflow: release.yml']
+        });
+    });
+
+    it('has no path when the pair is incomplete', () => {
+        expect(registrationParts({ owner: 'octo', workflow: 'release.yml' })).toEqual({
+            path: undefined,
+            fields: ['owner: octo', 'workflow: release.yml']
+        });
+    });
+});
+
+describe('registrationSummary', () => {
+    it('joins the path pair and lists the other fields in the canonical order', () => {
+        expect(registrationSummary({ environment: 'prod', workflow: 'release.yml', repo: 'vsx', owner: 'octo' })).toBe(
+            'octo/vsx · workflow: release.yml · environment: prod'
+        );
+    });
+
+    it('skips blank fields', () => {
+        expect(registrationSummary({ namespace: 'group', project: 'ext', environment: ' ' })).toBe('group/ext');
+    });
+});
+
+describe('isRegistrationCodeExpired', () => {
+    it('is expired only once the expiry has passed', () => {
+        expect(isRegistrationCodeExpired(new Date(Date.now() - 1000).toISOString())).toBe(true);
+        expect(isRegistrationCodeExpired(new Date(Date.now() + 60_000).toISOString())).toBe(false);
+        expect(isRegistrationCodeExpired(undefined)).toBe(false);
     });
 });

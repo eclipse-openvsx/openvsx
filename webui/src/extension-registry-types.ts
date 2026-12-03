@@ -388,6 +388,74 @@ export interface TrustedPublisher {
     registrationCodeExpiry?: TimestampString;
 }
 
+/** A trusted publisher as the admin dashboard lists it; it never carries the registration code. */
+export interface AdminTrustedPublisher {
+    id: number;
+    namespace: string;
+    extension: string;
+    provider: string;
+    // absent once the provider is no longer configured
+    providerName?: string;
+    // an inactive provider's registrations cannot publish and are hidden from the namespace owners
+    providerActive: boolean;
+    registration: { [key: string]: string };
+    createdBy: UserData;
+    createdTimestamp: TimestampString;
+    pending: boolean;
+    registrationCodeExpiry?: TimestampString;
+}
+
+export interface TrustedPublisherSearchResult {
+    content: AdminTrustedPublisher[];
+    page: {
+        size: number;
+        number: number;
+        totalElements: number;
+        totalPages: number;
+    };
+}
+
+export interface TrustedPublisherSearchParams {
+    // text filters match anywhere in the value, case-insensitively
+    namespace?: string;
+    extension?: string;
+    // a registration value, or its owner/repo or namespace/project path
+    repository?: string;
+    provider?: string;
+    status?: 'active' | 'pending' | 'expired';
+    // server-side order, e.g. 'extension,asc'; newest first when omitted
+    sort?: string;
+    page: number;
+    size: number;
+}
+
+/**
+ * How a trusted publishing provider stands in the instance configuration: `active` is configured and listed
+ * as active, `inactive` configured only, `unconfigured` listed as active without a definition (so unusable),
+ * and `removed` neither, known only from its registrations.
+ */
+export type TrustedPublishingProviderState = 'active' | 'inactive' | 'unconfigured' | 'removed';
+
+/** A provider with its registration counts; name, URL and issuer are absent when it is not configured. */
+export interface AdminTrustedPublishingProvider {
+    id: string;
+    name?: string;
+    url?: string;
+    issuer?: string;
+    state: TrustedPublishingProviderState;
+    active: number;
+    pending: number;
+    expired: number;
+}
+
+/** The trusted publishing setup of the instance; while not `enabled`, no provider accepts publish requests. */
+export interface AdminTrustedPublishing {
+    enabled: boolean;
+    audience?: string;
+    tokenLifetimeSeconds: number;
+    providers: AdminTrustedPublishingProvider[];
+}
+
 export interface TrustedPublisherList {
     trustedPublishers: TrustedPublisher[];
     // extensions a trusted publisher can still be registered for: active, and not registered yet
