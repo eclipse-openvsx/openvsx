@@ -51,7 +51,8 @@ class DropEclipseUserDataColumnsMigrationTest extends AbstractPostgresContainerT
             statement.execute("""
                     INSERT INTO user_data (id, login_name, provider, eclipse_person_id)
                     VALUES (1, 'amy', 'github', 'p1')""");
-            var latest = Flyway.configure().dataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword())
+            var latest = FlywayConfig.withSessionLock(Flyway.configure())
+                    .dataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword())
                     .locations("classpath:db/migration").load();
 
             assertThatThrownBy(latest::migrate)

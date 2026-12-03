@@ -151,7 +151,7 @@ public class ExtensionThreat extends TableImpl<ExtensionThreatRecord> {
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.IDX_THREAT_DETECTED_AT, Indexes.IDX_THREAT_FILE_HASH, Indexes.IDX_THREAT_JOB_ID, Indexes.IDX_THREAT_SCAN, Indexes.IDX_THREAT_SCANNER_TYPE);
+        return Arrays.asList(Indexes.EXTENSION_THREAT_TYPE_DETECTED_IDX, Indexes.IDX_THREAT_DETECTED_AT, Indexes.IDX_THREAT_FILE_HASH, Indexes.IDX_THREAT_JOB_ID, Indexes.IDX_THREAT_SCAN, Indexes.IDX_THREAT_SCANNER_TYPE);
     }
 
     @Override
