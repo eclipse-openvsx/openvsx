@@ -184,6 +184,9 @@ public class CacheConfig {
         var builder = RedisClusterClient.builder();
         builder.nodes(JedisUtil.getNodes(properties));
         builder.clientConfig(JedisUtil.getClientConfig(properties));
+        // pubsub subscriptions never rediscover nodes themselves, so without this they keep
+        // retrying stale node addresses after the cluster nodes change
+        builder.topologyRefreshPeriod(Duration.ofSeconds(60));
 
         return builder.build();
     }
