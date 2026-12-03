@@ -94,7 +94,8 @@ class DropRateLimitTablesMigrationTest extends AbstractPostgresContainerTest {
     }
 
     private static Flyway latest(String url) {
-        return Flyway.configure().dataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword())
+        return FlywayConfig.withSessionLock(Flyway.configure())
+                .dataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword())
                 .locations("classpath:db/migration").load();
     }
 

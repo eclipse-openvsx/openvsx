@@ -157,27 +157,10 @@ sudo nginx -t
 sudo systemctl reload nginx
 ```
 
-## Building the Name Similarity Indexes Without a Write Pause
+## Name Similarity Indexes
 
-Migration `V1_87` builds three indexes without `CONCURRENTLY`, because `CREATE INDEX CONCURRENTLY` waits for every open transaction, Flyway's own included, and so never returns inside a migration. Each build blocks writes to its table until it completes, and gives up after waiting 5 s for a lock, to be retried on the next start.
+Migration `V1_87` builds three indexes with `CREATE INDEX CONCURRENTLY`, so writes such as publishing go on while they build. The server does not finish starting until they are built, and a concurrent build also waits for every transaction already open in the database, so a long-running query elsewhere delays the start. Allow for that in a startup or liveness probe; during a rolling upgrade, the instances still on the previous version keep serving.
 
-To avoid the pause, create the indexes before upgrading; `IF NOT EXISTS` then turns the migration into a no-op:
+Flyway runs this migration outside a transaction and takes its lock per session rather than per transaction (`FlywayConfig`). Connect the server to PostgreSQL directly or through a pooler in session mode: with transaction pooling, such as PgBouncer's `pool_mode = transaction`, a session lock does not reliably keep two instances from migrating at once.
 
-```sql
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
-
-CREATE INDEX CONCURRENTLY IF NOT EXISTS extension_version_display_name_trgm_idx
-    ON public.extension_version
-    USING gin (lower(btrim(display_name, U&' \00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\202F\205F\3000')) gin_trgm_ops)
-    WHERE active;
-
-CREATE INDEX CONCURRENTLY IF NOT EXISTS extension_name_trgm_idx
-    ON public.extension
-    USING gin (lower(name) gin_trgm_ops)
-    WHERE active;
-
-CREATE INDEX CONCURRENTLY IF NOT EXISTS extension_threat_type_detected_idx
-    ON public.extension_threat (scanner_type, detected_at DESC, scan_id DESC);
-```
-
-A failed `CONCURRENTLY` build leaves an invalid index behind that `IF NOT EXISTS` will not replace, so drop it before retrying.
+An instance stopped mid-build leaves an invalid index behind, which the migration drops and rebuilds on the next start. If a build fails with an error instead, Flyway records `V1_87` as failed and refuses to start until `flyway repair` removes that record; the next start then runs the migration again.

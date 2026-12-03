@@ -11,7 +11,7 @@ Releases up to and including v1.2.0 were backfilled from the GitHub release note
 - Backfill uploads can skip the aggregate refresh (`refresh=false`), and `POST /admin/api/analytics/downloads/refresh` refreshes a range of days once ([#2454](https://github.com/eclipse-openvsx/openvsx/pull/2454))
 - The `NAME_SIMILARITY` scanner flags a version whose name or display name resembles another namespace's active extension, after publication and by default without enforcing; configured by `ovsx.scanning.name-similarity.*` ([#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
 - `/admin/name-squatting/collisions` and `/admin/name-squatting/allowlist` let admins with `manage_extensions` review look-alike extensions and allow pairs that are not squatting ([#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
-- **Upgrade:** `V1_86` creates the `pg_trgm` extension and `V1_87` builds indexes that block writes while building; [doc/deployment.md](../doc/deployment.md#building-the-name-similarity-indexes-without-a-write-pause) builds them `CONCURRENTLY` beforehand ([#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
+- **Upgrade:** `V1_86` creates the `pg_trgm` extension and `V1_87` builds three indexes `CONCURRENTLY`, which delays the first start but not writes; Flyway now takes its PostgreSQL advisory lock per session, so a pooler must run in session mode ([doc/deployment.md](../doc/deployment.md#name-similarity-indexes), [#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
 
 ### Deprecated
 

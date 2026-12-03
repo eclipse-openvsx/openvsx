@@ -30,9 +30,11 @@ import org.springframework.boot.transaction.autoconfigure.TransactionAutoConfigu
 import org.springframework.context.annotation.ComponentScan.Filter;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.FilterType;
+import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 
 import org.eclipse.openvsx.AbstractPostgresContainerTest;
+import org.eclipse.openvsx.FlywayConfig;
 import org.eclipse.openvsx.entities.Extension;
 import org.eclipse.openvsx.entities.ExtensionVersion;
 import org.eclipse.openvsx.entities.ExtensionVersionChange;
@@ -66,6 +68,7 @@ class ExtensionVersionChangeRepositoryTest extends AbstractPostgresContainerTest
         }
     )
     @EntityScan("org.eclipse.openvsx.entities")
+    @Import(FlywayConfig.class)
     @EnableJpaRepositories(
         basePackageClasses = ExtensionVersionChangeRepository.class,
         includeFilters = @Filter(type = FilterType.ASSIGNABLE_TYPE, classes = ExtensionVersionChangeRepository.class)
