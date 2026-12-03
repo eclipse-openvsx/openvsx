@@ -882,7 +882,7 @@ Whether to generate a signature archive (sigzip) for published extensions. By de
 
 The `NAME_SIMILARITY` scanner flags a version whose extension name or display name matches or resembles another namespace's active extension, for an admin to review on the name squatting dashboard. It runs as a scanner job after publication, so its lookups never hold up the publish request, and like every scanner it runs only while `ovsx.scanning.enabled` is `true`. By default it only flags: its threats are not enforced, and a failed scan does not hold up activation.
 
-It supersedes the Levenshtein-based similarity publish check (`ovsx.scanning.similarity.*`, check type `NAME_SQUATTING`), which is deprecated and will be removed in a future release. That check stays off unless `ovsx.scanning.similarity.enabled` is set to `true`, and logs a warning on startup when it is.
+It supersedes the Levenshtein-based similarity publish check (`ovsx.scanning.similarity.*`, check type `NAME_SQUATTING`), which is deprecated and will be removed in a future release; see [Similarity (Deprecated)](#similarity-deprecated). Despite the similar prefixes, the two are configured independently.
 
 | Property      | `ovsx.scanning.name-similarity.enabled`
 |---------------|----------------------------------------
@@ -947,6 +947,74 @@ Most matches looked up per field and name, which bounds the work a very generic 
 | Compatibility | Since 1.5.0
 
 How long one lookup may run before the database cancels it, for the scanner and the dashboard alike. A cancelled lookup fails the scan, which holds up activation only when `required` is set; a cancelled dashboard lookup answers 503 and suggests raising this value. A dashboard page stops looking up new candidates once half this time has passed and stops regrouping the look-alikes it found once all of it has passed; lookups already running can still finish, so a page can take somewhat longer than this. The next page continues where it stopped. Must be positive.
+
+## Similarity (Deprecated)
+
+The Levenshtein-based `NAME_SQUATTING` publish check is deprecated in favour of the [`NAME_SIMILARITY` scanner](#name-similarity) and will be removed in a future release. Despite the similar prefix, `ovsx.scanning.similarity.*` configures only this check; `ovsx.scanning.name-similarity.*` configures the scanner. The two are independent and can run together. When this check is enabled, the server logs a deprecation warning on startup.
+
+| Property      | `ovsx.scanning.similarity.enabled`
+|---------------|-----------------------------------
+| Type          | boolean
+| Default       | `false`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Whether the `NAME_SQUATTING` check runs on publish. When it does, it also checks a new namespace name against existing ones on creation.
+
+| Property      | `ovsx.scanning.similarity.enforced`
+|---------------|------------------------------------
+| Type          | boolean
+| Default       | `true`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Whether a match blocks publication. When `false`, a match is only recorded.
+
+| Property      | `ovsx.scanning.similarity.required`
+|---------------|------------------------------------
+| Type          | boolean
+| Default       | `true`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Whether an error during the check blocks publication.
+
+| Property      | `ovsx.scanning.similarity.only-check-new-extensions`
+|---------------|-----------------------------------------------------
+| Type          | boolean
+| Default       | `false`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Whether only the first version of an extension is checked, so updates of an existing extension are never blocked.
+
+| Property      | `ovsx.scanning.similarity.similarity-threshold`
+|---------------|------------------------------------------------
+| Type          | number
+| Default       | `0.2`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Fraction of the identifier length the Levenshtein edit distance must reach for two names not to count as too similar; larger values are stricter. A value outside 0.0 to 0.3 stops the server from starting.
+
+| Property      | `ovsx.scanning.similarity.skip-if-publisher-verified`
+|---------------|------------------------------------------------------
+| Type          | boolean
+| Default       | `false`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Whether verified publishers skip the check.
+
+| Property      | `ovsx.scanning.similarity.only-protect-verified-names`
+|---------------|-------------------------------------------------------
+| Type          | boolean
+| Default       | `false`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Whether names are compared only against extensions of verified publishers.
+
+| Property      | `ovsx.scanning.similarity.allow-similarity-to-own-names`
+|---------------|---------------------------------------------------------
+| Type          | boolean
+| Default       | `true`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Whether namespaces the publishing user is a member of are left out of the comparison.
 
 ## OAuth2
 
