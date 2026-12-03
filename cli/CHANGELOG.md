@@ -14,6 +14,7 @@ This change log covers only the command line interface (CLI) of Open VSX.
 - `get -v` finds versions older than the 100 newest an extension lists in its metadata, instead of failing with "no published version matching" (#2472)
 - `verify` checks a platform-specific package against the signature of the target recorded in its `extension.vsixmanifest` when `-t` is omitted, instead of reporting a genuine package as possibly tampered with (#2481)
 - `verify` checks versions older than the 100 newest an extension lists in its metadata, instead of failing with "has no published version" (#2483)
+- `publish` given both a package file and `-i` exits with status 1 instead of 0, so scripts and CI see the failure; its usage and that of an unknown command go to stderr instead of stdout (#2485)
 
 ## [1.4.0] - 2026-11-09
 
