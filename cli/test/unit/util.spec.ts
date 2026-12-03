@@ -132,6 +132,22 @@ describe('file helpers', () => {
         expect(JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf-8'))).toEqual(manifest);
     });
 
+    it.each([
+        ['two spaces with a trailing newline', '  ', '\n', '\n'],
+        ['tabs without a trailing newline', '\t', '\n', ''],
+        ['no indentation', '', '\n', ''],
+        ['CRLF line endings and a trailing newline', '  ', '\r\n', '\r\n'],
+        ['CRLF line endings without a trailing newline', '\t', '\r\n', ''],
+    ])('writeManifest keeps an existing package.json formatted with %s', async (_, indent, eol, newline) => {
+        givenTempDir();
+        const file = path.join(dir, 'package.json');
+        const manifest = { publisher: 'p', name: 'n', version: '1.0.0' };
+        const format = (m: object) => JSON.stringify(m, null, indent).replace(/\n/g, eol) + newline;
+        fs.writeFileSync(file, format(manifest));
+        await writeManifest({ ...manifest, license: 'MIT' }, dir);
+        expect(fs.readFileSync(file, 'utf-8')).toBe(format({ ...manifest, license: 'MIT' }));
+    });
+
     it('readManifest parses package.json from the package path', async () => {
         givenTempDir();
         fs.writeFileSync(path.join(dir, 'package.json'), '{"publisher":"p","name":"n","version":"1.0.0"}');

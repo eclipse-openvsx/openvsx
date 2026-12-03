@@ -14,6 +14,7 @@ package org.eclipse.openvsx.admin;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -32,15 +33,18 @@ import org.springframework.transaction.annotation.Transactional;
 import org.eclipse.openvsx.AbstractPostgresContainerTest;
 import org.eclipse.openvsx.entities.Extension;
 import org.eclipse.openvsx.entities.ExtensionScan;
-import org.eclipse.openvsx.entities.ExtensionValidationFailure;
+import org.eclipse.openvsx.entities.ExtensionThreat;
 import org.eclipse.openvsx.entities.ExtensionVersion;
+import org.eclipse.openvsx.entities.NameSimilarityAllow;
+import org.eclipse.openvsx.entities.NameSimilarityField;
 import org.eclipse.openvsx.entities.Namespace;
 import org.eclipse.openvsx.entities.ScanStatus;
 import org.eclipse.openvsx.entities.UserData;
 import org.eclipse.openvsx.json.NameSquattingJson;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository;
 import org.eclipse.openvsx.repositories.RepositoryService;
-import org.eclipse.openvsx.scanning.NameSimilarityCheckService;
+import org.eclipse.openvsx.scanning.NameSimilarityCheckConfig;
+import org.eclipse.openvsx.scanning.NameSimilarityCheckScanner;
 import org.eclipse.openvsx.util.ErrorResultException;
 import org.eclipse.openvsx.util.TargetPlatform;
 
@@ -61,6 +65,8 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
     private static final LocalDateTime LATE = LocalDateTime.of(2026, 10, 1, 0, 0);
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
 
+    private static final NameSquattingJson.Cursor FIRST = new NameSquattingJson.Cursor(null, null, null);
+
     @Autowired
     EntityManager em;
 
@@ -69,6 +75,9 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
 
     @Autowired
     NameSimilarityJooqRepository similarity;
+
+    @Autowired
+    NameSimilarityCheckConfig check;
 
     @Autowired
     RepositoryService repositories;
@@ -129,7 +138,7 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
         flag(lookalike, LATE.plusDays(1));
         em.flush();
 
-        var placements = service.findCollisions(0, 100).groups().stream()
+        var placements = service.findCollisions(FIRST, 100).groups().stream()
                 .filter(
                         group -> group.lookalikes().stream()
                                 .anyMatch(found -> found.extension().name().equals(lookalike.getName())))
@@ -138,6 +147,120 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
 
         assertThat(placements).containsExactly(earliest.getName());
         assertThat(placements).doesNotContain(later.getName());
+    }
+
+    @Test
+    void keepsALookalikeUnderTheSameAnchorOnEveryPage() throws ErrorResultException {
+        var word = word();
+        var earliest = persistExtension(word + " Tools", EARLY);
+        var middle = persistExtension(word + " Tools", MIDDLE);
+        var latest = persistExtension(word + " Tools", LATE);
+        flag(middle, LATE.plusDays(1));
+        em.flush();
+        var candidates = candidates(null, null, 100_000);
+
+        // One page looks the middle extension up, another the earliest.
+        var anchors = new ArrayList<String>();
+        for (var candidate : List.of(middle, earliest)) {
+            service.findCollisions(cursorAt(candidates, candidate.getId()), 1).groups().stream()
+                    .filter(
+                            group -> group.lookalikes().stream()
+                                    .anyMatch(found -> found.extension().name().equals(latest.getName())))
+                    .forEach(group -> anchors.add(group.anchor().name()));
+        }
+
+        assertThat(anchors).containsExactly(earliest.getName(), earliest.getName());
+    }
+
+    @Test
+    void stopsAtItsBudgetAfterOneCandidateAndResumesFromTheNext() throws ErrorResultException {
+        var newer = word();
+        var newerOriginal = persistExtension(newer + " Formatter", EARLY);
+        var newerLookalike = persistExtension(newer + " Formater", LATE);
+        var older = word();
+        var olderOriginal = persistExtension(older + " Highlighter", EARLY);
+        var olderLookalike = persistExtension(older + " Hightlighter", LATE);
+        flag(newerLookalike, LATE.plusDays(2));
+        flag(olderLookalike, LATE.plusDays(1));
+        em.flush();
+        var candidates = candidates(null, null, 100_000);
+        var start = cursorAt(candidates, newerLookalike.getId());
+
+        var first = service.findCollisions(start, 100, Duration.ZERO);
+        var second = service.findCollisions(first.next(), 100, Duration.ZERO);
+
+        assertThat(first.next()).isEqualTo(cursorAt(candidates, olderLookalike.getId()));
+        assertThat(first.hasMore()).isTrue();
+        assertThat(anchorNames(first)).contains(newerOriginal.getName()).doesNotContain(olderOriginal.getName());
+        assertThat(anchorNames(second)).contains(olderOriginal.getName()).doesNotContain(newerOriginal.getName());
+    }
+
+    @Test
+    void leavesALookalikeUnderTheAnchorItWasFoundFromOutOfBudget() throws ErrorResultException {
+        var word = word();
+        var earliest = persistExtension(word + " Tools", EARLY);
+        var middle = persistExtension(word + " Tools", MIDDLE);
+        var latest = persistExtension(word + " Tools", LATE);
+        flag(middle, LATE.plusDays(1));
+        em.flush();
+
+        var page = service.findCollisions(cursorAt(candidates(null, null, 100_000), middle.getId()), 1, Duration.ZERO);
+
+        assertThat(page.groups())
+                .filteredOn(
+                        group -> group.lookalikes().stream()
+                                .anyMatch(found -> found.extension().name().equals(latest.getName())))
+                .extracting(group -> group.anchor().name())
+                .containsExactly(middle.getName())
+                .doesNotContain(earliest.getName());
+    }
+
+    @Test
+    void allowsAPairBeyondTheMatchLimit() throws ErrorResultException {
+        var word = word();
+        var lookalike = persistExtension(word + " Tools", LATE);
+        var others = new ArrayList<Extension>();
+        for (var i = 0; i <= check.getMaxMatches() * 2; i++) {
+            others.add(persistExtension(word + " Tools", EARLY.plusDays(i)));
+        }
+        em.flush();
+
+        var result = service.allow(allowRequest(lookalike, others.getLast(), null), admin);
+
+        assertThat(result.getSuccess()).startsWith("Allowed");
+    }
+
+    @Test
+    void pagesTheAllowlistWithoutSkippingAnyone() {
+        var expected = new ArrayList<String>();
+        for (var i = 0; i < 5; i++) {
+            var word = word();
+            var lookalike = persistExtension(word + " Formater", LATE);
+            var original = persistExtension(word + " Formatter", EARLY);
+            var allow = new NameSimilarityAllow();
+            allow.setExtensionId(lookalike.getId());
+            allow.setOtherExtensionId(original.getId());
+            allow.setField(NameSimilarityField.DISPLAY_NAME);
+            allow.setSimilarity(0.8f);
+            allow.setLookalikeValue(word + " Formater");
+            allow.setOtherValue(word + " Formatter");
+            // Far ahead of any other allow, so these lead the list.
+            allow.setDecidedAt(LocalDateTime.of(3000 - i, 1, 1, 0, 0));
+            em.persist(allow);
+            expected.add(lookalike.getName());
+        }
+        em.flush();
+
+        var listed = new ArrayList<String>();
+        var hasMore = new ArrayList<Boolean>();
+        for (var page = 0; page < 3; page++) {
+            var allowlist = service.findAllowlist(page, 2);
+            allowlist.groups().forEach(group -> listed.add(group.extension().name()));
+            hasMore.add(allowlist.hasMore());
+        }
+
+        assertThat(listed.subList(0, 5)).containsExactlyElementsOf(expected);
+        assertThat(hasMore.subList(0, 2)).containsOnly(true);
     }
 
     @Test
@@ -151,7 +274,7 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
         service.allow(allowRequest(lookalike, original, "Official fork"), admin);
         em.flush();
 
-        assertThat(lookalikeNames(service.findCollisions(0, 100))).doesNotContain(lookalike.getName());
+        assertThat(lookalikeNames(service.findCollisions(FIRST, 100))).doesNotContain(lookalike.getName());
         assertThat(allowlistGroupOf(lookalike).allows()).singleElement().satisfies(allow -> {
             assertThat(allow.other().name()).isEqualTo(original.getName());
             assertThat(allow.field()).isEqualTo("DISPLAY_NAME");
@@ -231,7 +354,7 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
         flag(flagged, LATE.plusDays(1));
         em.flush();
 
-        var candidates = similarity.findCandidates(NameSimilarityCheckService.CHECK_TYPE, 0, 100_000, TIMEOUT);
+        var candidates = similarity.findCandidates(NameSimilarityCheckScanner.TYPE, null, null, 100_000, TIMEOUT);
 
         var ids = candidates.stream().map(NameSimilarityJooqRepository.Candidate::extensionId).toList();
         assertThat(ids).contains(original.getId(), grandfathered.getId(), flagged.getId());
@@ -249,23 +372,37 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
         flag(persistExtension(word() + " Other", LATE), LATE.plusDays(1));
         flag(persistExtension(word() + " Else", LATE), LATE.plusDays(2));
         em.flush();
-        var all = similarity.findCandidates(NameSimilarityCheckService.CHECK_TYPE, 0, 100_000, TIMEOUT);
+        var all = candidates(null, null, 100_000);
         var flaggedCount = (int) all.stream().filter(candidate -> candidate.flaggedAt() != null).count();
 
-        var acrossTheBoundary = similarity.findCandidates(
-                NameSimilarityCheckService.CHECK_TYPE,
-                flaggedCount - 1,
-                2,
-                TIMEOUT);
-        var pastIt = similarity.findCandidates(
-                NameSimilarityCheckService.CHECK_TYPE,
-                flaggedCount + 1,
-                1,
-                TIMEOUT);
+        var acrossTheBoundary = candidates(all.get(flaggedCount - 2).position(), null, 2);
+        var pastIt = candidates(all.get(flaggedCount - 1).position(), all.get(flaggedCount).extensionId(), 1);
 
         assertThat(acrossTheBoundary).containsExactly(all.get(flaggedCount - 1), all.get(flaggedCount));
         assertThat(acrossTheBoundary.get(1).flaggedAt()).isNull();
         assertThat(pastIt).containsExactly(all.get(flaggedCount + 1));
+    }
+
+    @Test
+    void sharedDisplayNamesResumeAfterTheLastOneListedWhenAnEarlierOneGoesAway() {
+        var word = word();
+        var first = persistExtension(word + " Tools", EARLY);
+        var second = persistExtension(word + " Tools", MIDDLE);
+        var third = persistExtension(word + " Tools", LATE);
+        em.flush();
+        var all = candidates(null, null, 100_000);
+        var flaggedCount = (int) all.stream().filter(candidate -> candidate.flaggedAt() != null).count();
+        var afterSecond = cursorAt(all, third.getId());
+
+        first.setActive(false);
+        em.flush();
+
+        assertThat(candidates(null, afterSecond.afterId(), 1))
+                .extracting(NameSimilarityJooqRepository.Candidate::extensionId)
+                .containsExactly(third.getId());
+        assertThat(all.subList(flaggedCount, all.size()))
+                .extracting(NameSimilarityJooqRepository.Candidate::extensionId)
+                .containsSubsequence(first.getId(), second.getId(), third.getId());
     }
 
     @Test
@@ -278,6 +415,36 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
                 NameSquattingService
                         .isStatementTimeout(new RuntimeException(new java.sql.SQLException("other", "23505"))))
                 .isFalse();
+    }
+
+    private List<NameSimilarityJooqRepository.Candidate> candidates(
+            NameSimilarityJooqRepository.@Nullable Flagged before,
+            @Nullable Long afterId,
+            int limit
+    ) {
+        return similarity.findCandidates(NameSimilarityCheckScanner.TYPE, before, afterId, limit, TIMEOUT);
+    }
+
+    /** The cursor a page would have ended on just before the extension among the candidates. */
+    private static NameSquattingJson.Cursor cursorAt(
+            List<NameSimilarityJooqRepository.Candidate> candidates,
+            long extensionId
+    ) {
+        NameSimilarityJooqRepository.Flagged before = null;
+        Long afterId = null;
+        for (var candidate : candidates) {
+            if (candidate.extensionId() == extensionId) {
+                return before == null
+                        ? new NameSquattingJson.Cursor(null, null, afterId)
+                        : new NameSquattingJson.Cursor(before.at().toString(), before.scanId(), afterId);
+            }
+            if (candidate.position() != null) {
+                before = candidate.position();
+            } else {
+                afterId = candidate.extensionId();
+            }
+        }
+        throw new AssertionError("not a candidate: " + extensionId);
     }
 
     @Test
@@ -498,7 +665,7 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
 
     private NameSquattingJson.Group groupOf(Extension anchor) throws ErrorResultException {
         em.flush();
-        return service.findCollisions(0, 100).groups().stream()
+        return service.findCollisions(FIRST, 100).groups().stream()
                 .filter(group -> group.anchor().name().equals(anchor.getName()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("no group for " + anchor.getName()));
@@ -509,6 +676,10 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
                 .filter(group -> group.extension().name().equals(extension.getName()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("no allowlist group for " + extension.getName()));
+    }
+
+    private static List<String> anchorNames(NameSquattingJson.Collisions collisions) {
+        return collisions.groups().stream().map(group -> group.anchor().name()).toList();
     }
 
     private static List<String> lookalikeNames(NameSquattingJson.Collisions collisions) {
@@ -531,7 +702,7 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
                 reason);
     }
 
-    /** Records a NAME_SIMILARITY flag on a scan of the extension, as the publish check would. */
+    /** Records a NAME_SIMILARITY flag on a scan of the extension, as the scanner would. */
     private void flag(Extension extension, LocalDateTime detectedAt) {
         var scan = new ExtensionScan();
         scan.setNamespaceName(extension.getNamespace().getName());
@@ -544,14 +715,14 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
         scan.setStatus(ScanStatus.PASSED);
         em.persist(scan);
 
-        var failure = new ExtensionValidationFailure();
-        failure.setScan(scan);
-        failure.setCheckType(NameSimilarityCheckService.CHECK_TYPE);
-        failure.setRuleName("DISPLAY_NAME");
-        failure.setValidationFailureReason("flagged by the test");
-        failure.setEnforced(false);
-        failure.setDetectedAt(detectedAt);
-        em.persist(failure);
+        var threat = new ExtensionThreat();
+        threat.setScan(scan);
+        threat.setType(NameSimilarityCheckScanner.TYPE);
+        threat.setRuleName("DISPLAY_NAME");
+        threat.setReason("flagged by the test");
+        threat.setEnforced(false);
+        threat.setDetectedAt(detectedAt);
+        em.persist(threat);
     }
 
     /** An extension in a namespace of its own, so every pair a test makes spans two namespaces. */

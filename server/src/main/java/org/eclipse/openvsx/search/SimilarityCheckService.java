@@ -14,8 +14,11 @@ package org.eclipse.openvsx.search;
 
 import java.util.List;
 
+import jakarta.annotation.PostConstruct;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Service;
@@ -32,11 +35,18 @@ import org.eclipse.openvsx.scanning.PublishCheck;
  *
  * This service reads {@link SimilarityConfig} and applies all policy decisions.
  * Implements ValidationCheck to be auto-discovered by ExtensionScanService.
+ *
+ * @deprecated superseded by the NAME_SIMILARITY scanner
+ *     ({@link org.eclipse.openvsx.scanning.NameSimilarityCheckScanner}) and the name squatting admin
+ *     dashboard; {@code ovsx.scanning.similarity.*} will be removed in a future release.
  */
+@Deprecated
 @Service
 @Order(1) // Run first: name squatting check
 @ConditionalOnProperty(name = "ovsx.scanning.similarity.enabled", havingValue = "true")
 public class SimilarityCheckService implements PublishCheck {
+
+    private static final Logger logger = LoggerFactory.getLogger(SimilarityCheckService.class);
 
     public static final String CHECK_TYPE = "NAME_SQUATTING";
 
@@ -54,6 +64,13 @@ public class SimilarityCheckService implements PublishCheck {
         this.config = config;
         this.similarityService = similarityService;
         this.repositories = repositories;
+    }
+
+    @PostConstruct
+    void warnDeprecated() {
+        logger.warn(
+                "ovsx.scanning.similarity is deprecated and will be removed in a future release; "
+                        + "use the NAME_SIMILARITY scanner (ovsx.scanning.name-similarity) instead");
     }
 
     @Override

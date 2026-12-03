@@ -14,11 +14,13 @@
 import { useContext } from 'react';
 import { InfiniteData, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { MainContext } from '../../../context';
+import { isNotFound } from '../../../server-request';
 import type {
     NameSquattingAllowlist,
     NameSquattingAllowlistGroup,
     NameSquattingAllowRequest,
     NameSquattingCollisions,
+    NameSquattingCursor,
     NameSquattingExtension,
     NameSquattingGroup,
     NameSquattingNamespaceAllowlist,
@@ -57,18 +59,32 @@ export interface NamespacePairsView {
 export const extensionId = (extension: Pick<NameSquattingExtension, 'namespace' | 'name'>): string =>
     `${extension.namespace}.${extension.name}`;
 
-/** Joins the batches into one list; an anchor resembled in two batches is shown as one group. */
-export const mergeCollisionPages = (data: InfiniteData<NameSquattingCollisions, number>): NameSquattingGroup[] => {
+/**
+ * Joins the batches into one list; an anchor resembled in two batches is shown as one group, and each
+ * look-alike only under the first anchor it was listed with, as one not re-anchored in time can come
+ * back under another.
+ */
+export const mergeCollisionPages = (
+    data: InfiniteData<NameSquattingCollisions, NameSquattingCursor>
+): NameSquattingGroup[] => {
     const groups = new Map<string, NameSquattingGroup>();
+    const seen = new Set<string>();
     for (const group of data.pages.flatMap(page => page.groups)) {
+        const lookalikes = group.lookalikes.filter(lookalike => {
+            const id = extensionId(lookalike.extension);
+            if (seen.has(id)) {
+                return false;
+            }
+            seen.add(id);
+            return true;
+        });
         const key = extensionId(group.anchor);
         const existing = groups.get(key);
-        if (!existing) {
-            groups.set(key, { anchor: group.anchor, lookalikes: [...group.lookalikes] });
-            continue;
+        if (existing) {
+            existing.lookalikes.push(...lookalikes);
+        } else if (lookalikes.length > 0) {
+            groups.set(key, { anchor: group.anchor, lookalikes });
         }
-        const seen = new Set(existing.lookalikes.map(lookalike => extensionId(lookalike.extension)));
-        existing.lookalikes.push(...group.lookalikes.filter(lookalike => !seen.has(extensionId(lookalike.extension))));
     }
     return [...groups.values()];
 };
@@ -130,8 +146,8 @@ export const useNameSquattingCollisions = () => {
         queryKey: nameSquattingKeys.collisions(),
         queryFn: ({ signal, pageParam }) =>
             service.admin.getNameSquattingCollisions(signal, pageParam, COLLISIONS_BATCH_SIZE),
-        initialPageParam: 0,
-        getNextPageParam: lastPage => (lastPage.hasMore ? lastPage.nextOffset : undefined),
+        initialPageParam: {} as NameSquattingCursor,
+        getNextPageParam: lastPage => (lastPage.hasMore ? lastPage.next : undefined),
         select: mergeCollisionPages,
         retry: false,
         refetchInterval: REFRESH_INTERVAL_MS
@@ -148,6 +164,33 @@ export const useNameSquattingAllowlist = () => {
         getNextPageParam: lastPage => (lastPage.hasMore ? lastPage.page + 1 : undefined),
         select: mergeAllowlistPages
     });
+};
+
+/** The loaded collision pages without the look-alike of the allowed pair, and without groups left empty. */
+export const withoutAllowedPair = (
+    data: InfiniteData<NameSquattingCollisions, NameSquattingCursor>,
+    request: NameSquattingAllowRequest
+): InfiniteData<NameSquattingCollisions, NameSquattingCursor> => {
+    const anchor = `${request.otherNamespace}.${request.otherExtension}`;
+    const allowed = `${request.namespace}.${request.extension}`;
+    return {
+        ...data,
+        pages: data.pages.map(page => ({
+            ...page,
+            groups: page.groups
+                .map(group =>
+                    extensionId(group.anchor) === anchor
+                        ? {
+                              ...group,
+                              lookalikes: group.lookalikes.filter(
+                                  lookalike => extensionId(lookalike.extension) !== allowed
+                              )
+                          }
+                        : group
+                )
+                .filter(group => group.lookalikes.length > 0)
+        }))
+    };
 };
 
 /** Never retried, for the same reason as the collisions: a 503 means the lookup ran out of time. */
@@ -203,8 +246,9 @@ export const useAllowNameSquattingNamespaces = () => {
 };
 
 /**
- * Allows pairs one after another. Settling rather than succeeding refreshes both lists, so pairs
- * allowed before a failure leave the Collisions tab too.
+ * Allows pairs one after another, taking each off the loaded collisions once the server has allowed it,
+ * so pairs allowed before a failure leave too; a batch still loading is dropped, to be loaded again. The collisions are only marked stale: refetching every
+ * loaded page would look all their candidates up again.
  */
 export const useAllowNameSquattingPairs = () => {
     const { service } = useContext(MainContext);
@@ -213,20 +257,39 @@ export const useAllowNameSquattingPairs = () => {
         mutationFn: async (requests: NameSquattingAllowRequest[]) => {
             for (const request of requests) {
                 await service.admin.allowNameSquattingPair(request);
+                // A batch already loading would write back the pages as they were when it started.
+                await queryClient.cancelQueries({ queryKey: nameSquattingKeys.collisions() });
+                queryClient.setQueryData<InfiniteData<NameSquattingCollisions, NameSquattingCursor>>(
+                    nameSquattingKeys.collisions(),
+                    data => data && withoutAllowedPair(data, request)
+                );
             }
         },
-        onSettled: () => queryClient.invalidateQueries({ queryKey: nameSquattingKeys.all })
+        onSettled: () =>
+            Promise.all([
+                queryClient.invalidateQueries({ queryKey: nameSquattingKeys.collisions(), refetchType: 'none' }),
+                queryClient.invalidateQueries({ queryKey: nameSquattingKeys.allowlist() })
+            ])
     });
 };
 
-/** Removes allows one after another; like allowing, refreshes both lists however far it got. */
+/**
+ * Removes allows one after another; like allowing, refreshes both lists however far it got. An allow
+ * already gone counts as removed, so retrying after a partial failure reaches the rest.
+ */
 export const useRemoveNameSquattingAllows = () => {
     const { service } = useContext(MainContext);
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: async (ids: number[]) => {
             for (const id of ids) {
-                await service.admin.removeNameSquattingAllow(id);
+                try {
+                    await service.admin.removeNameSquattingAllow(id);
+                } catch (error) {
+                    if (!isNotFound(error)) {
+                        throw error;
+                    }
+                }
             }
         },
         onSettled: () => queryClient.invalidateQueries({ queryKey: nameSquattingKeys.all })

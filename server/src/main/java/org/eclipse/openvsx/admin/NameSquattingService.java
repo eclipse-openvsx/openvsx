@@ -25,6 +25,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import com.github.benmanes.caffeine.cache.Cache;
@@ -47,17 +48,18 @@ import org.eclipse.openvsx.repositories.NameSimilarityAllowRepository;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.Candidate;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.ExtensionNames;
+import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.Flagged;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.Match;
 import org.eclipse.openvsx.repositories.NamespaceSimilarityJooqRepository;
 import org.eclipse.openvsx.repositories.RepositoryService;
 import org.eclipse.openvsx.scanning.NameSimilarityCheckConfig;
-import org.eclipse.openvsx.scanning.NameSimilarityCheckService;
+import org.eclipse.openvsx.scanning.NameSimilarityCheckScanner;
 import org.eclipse.openvsx.util.ErrorResultException;
 import org.eclipse.openvsx.util.LogService;
 import org.eclipse.openvsx.util.TimeUtil;
 
 /**
- * The name squatting admin dashboard: looks up again the extensions the NAME_SIMILARITY check flagged and
+ * The name squatting admin dashboard: looks up again the extensions the NAME_SIMILARITY scanner flagged and
  * those sharing a display name across namespaces, lists the namespaces whose names resemble each other,
  * and keeps the allowlist of pairs that are not squatting on each other.
  * <p>
@@ -99,7 +101,7 @@ public class NameSquattingService {
     private final NameSimilarityJooqRepository similarity;
     private final NamespaceSimilarityJooqRepository namespaceSimilarity;
     private final NameSimilarityAllowRepository allows;
-    private final NameSimilarityCheckService check;
+    private final NameSimilarityCheckScanner check;
     private final NameSimilarityCheckConfig config;
     private final RepositoryService repositories;
     private final LogService logs;
@@ -119,7 +121,7 @@ public class NameSquattingService {
             NameSimilarityJooqRepository similarity,
             NamespaceSimilarityJooqRepository namespaceSimilarity,
             NameSimilarityAllowRepository allows,
-            NameSimilarityCheckService check,
+            NameSimilarityCheckScanner check,
             NameSimilarityCheckConfig config,
             RepositoryService repositories,
             LogService logs,
@@ -136,7 +138,7 @@ public class NameSquattingService {
     }
 
     /**
-     * The look-alikes of the candidates from {@code offset} on, grouped under the extension each resembles
+     * The look-alikes of the candidates from {@code cursor} on, grouped under the extension each resembles
      * that was published first. Groups follow the order of their most recently flagged candidate; a page
      * may hold more than {@code size} look-alikes, or fewer once candidates run out.
      * <p>
@@ -145,9 +147,46 @@ public class NameSquattingService {
      *
      * @throws ErrorResultException with 503 when a lookup ran out of its statement timeout
      */
-    public NameSquattingJson.Collisions findCollisions(int offset, int size) throws ErrorResultException {
+    public NameSquattingJson.Collisions findCollisions(NameSquattingJson.Cursor cursor, int size)
+            throws ErrorResultException {
+        return findCollisions(cursor, size, check.getStatementTimeout());
+    }
+
+    /**
+     * No candidate lookup starts once half the {@code budget} has passed, though every request looks at
+     * least one up so pages advance, and no look-alike is re-anchored once all of it has passed. One that
+     * is not stays under the anchor it was found from, so another page may list it under another.
+     */
+    NameSquattingJson.Collisions findCollisions(NameSquattingJson.Cursor cursor, int size, Duration budget)
+            throws ErrorResultException {
+        var start = System.nanoTime();
+        var deadline = start + budget.toNanos() / 2;
+        var anchorDeadline = start + budget.toNanos();
+        var before = flaggedBefore(cursor);
+        return stoppingAtTimeout(() -> lookUpCollisions(before, cursor.afterId(), size, deadline, anchorDeadline));
+    }
+
+    private static @Nullable Flagged flaggedBefore(NameSquattingJson.Cursor cursor) throws ErrorResultException {
+        if (cursor.flaggedBefore() == null && cursor.flaggedBeforeScanId() == null) {
+            return null;
+        }
         try {
-            return lookUpCollisions(offset, size);
+            return new Flagged(LocalDateTime.parse(cursor.flaggedBefore()), cursor.flaggedBeforeScanId());
+        } catch (RuntimeException exc) {
+            throw new ErrorResultException(
+                    "flaggedBefore and flaggedBeforeScanId must come from a previous page.",
+                    HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    private static boolean passed(long deadline) {
+        return System.nanoTime() - deadline > 0;
+    }
+
+    /** Run the lookups, answering 503 when one ran out of its statement timeout. */
+    private <T> T stoppingAtTimeout(Supplier<T> lookups) throws ErrorResultException {
+        try {
+            return lookups.get();
         } catch (RuntimeException exc) {
             if (!isStatementTimeout(exc)) {
                 throw exc;
@@ -159,20 +198,43 @@ public class NameSquattingService {
         }
     }
 
-    private NameSquattingJson.Collisions lookUpCollisions(int offset, int size) {
+    private NameSquattingJson.Collisions lookUpCollisions(
+            @Nullable Flagged flaggedBefore,
+            @Nullable Long afterIdFrom,
+            int size,
+            long deadline,
+            long anchorDeadline
+    ) {
         var pairs = new LinkedHashMap<Long, Pair>();
-        var cursor = offset;
+        var probed = new HashSet<Long>();
+        var before = flaggedBefore;
+        var afterId = afterIdFrom;
         var hasMore = true;
         for (var batch = 0; batch < MAX_BATCHES && hasMore && pairs.size() < size; batch++) {
+            if (batch > 0 && passed(deadline)) {
+                break;
+            }
             var candidates = similarity.findCandidates(
-                    NameSimilarityCheckService.CHECK_TYPE,
-                    cursor,
+                    NameSimilarityCheckScanner.TYPE,
+                    before,
+                    afterId,
                     size,
                     check.getStatementTimeout());
-            cursor += candidates.size();
-            hasMore = candidates.size() == size;
-            collectPairs(candidates, pairs);
+            var lookedUp = collectPairs(candidates, pairs, probed, deadline);
+            // Flagged candidates come first, keyed by the threat that flagged them last; the others by id.
+            for (var candidate : candidates.subList(0, lookedUp)) {
+                if (candidate.position() != null) {
+                    before = candidate.position();
+                } else {
+                    afterId = candidate.extensionId();
+                }
+            }
+            hasMore = lookedUp < candidates.size() || candidates.size() == size;
+            if (lookedUp < candidates.size()) {
+                break;
+            }
         }
+        anchorAtTheEarliest(pairs, probed, anchorDeadline);
 
         var lookalikeIds = pairs.keySet();
         var lookalikes = byId(similarity.findNames(lookalikeIds));
@@ -186,37 +248,43 @@ public class NameSquattingService {
                                         .sorted(
                                                 Comparator.comparing(
                                                         Pair::closest,
-                                                        NameSimilarityCheckService.CLOSEST_FIRST))
+                                                        NameSimilarityCheckScanner.CLOSEST_FIRST))
                                         .map(pair -> toJson(pair, lookalikes.get(pair.lookalikeId())))
                                         .toList()))
                 .toList();
-        return new NameSquattingJson.Collisions(json, cursor, hasMore);
+        var next = before == null
+                ? new NameSquattingJson.Cursor(null, null, afterId)
+                : new NameSquattingJson.Cursor(before.at().toString(), before.scanId(), afterId);
+        return new NameSquattingJson.Collisions(json, next, hasMore);
     }
 
     /**
      * Look the candidates up and add their pairs to {@code pairs}, keyed by look-alike, which keeps each
-     * look-alike under the earliest published extension it resembles.
+     * look-alike under the earliest published extension it resembles. The candidates join {@code probed}.
+     *
+     * @return how many candidates were looked up, in order, before the deadline passed
      */
-    private void collectPairs(List<Candidate> candidates, Map<Long, Pair> pairs) {
+    private int collectPairs(List<Candidate> candidates, Map<Long, Pair> pairs, Set<Long> probed, long deadline) {
         if (candidates.isEmpty()) {
-            return;
+            return 0;
         }
         var ids = candidates.stream().map(Candidate::extensionId).toList();
         var names = byId(similarity.findNames(ids));
         var allowed = check.allowedPartners(ids);
 
         var found = new ArrayList<Found>();
+        var lookedUp = 0;
         for (var candidate : candidates) {
             var candidateNames = names.get(candidate.extensionId());
-            if (candidateNames == null || !candidateNames.active()) {
-                continue;
+            if (candidateNames != null && candidateNames.active()) {
+                if (!probed.isEmpty() && passed(deadline)) {
+                    break;
+                }
+                probed.add(candidate.extensionId());
+                found.addAll(
+                        lookUp(candidate, candidateNames, allowed.getOrDefault(candidate.extensionId(), Set.of())));
             }
-            var partners = allowed.getOrDefault(candidate.extensionId(), Set.of());
-            check.findMatches(candidateNames.namespaceName(), candidateNames.name(), candidateNames.displayNames())
-                    .stream()
-                    .filter(match -> !partners.contains(match.extensionId()))
-                    .collect(Collectors.groupingBy(Match::extensionId))
-                    .forEach((otherId, matches) -> found.add(new Found(candidate, candidateNames, otherId, matches)));
+            lookedUp++;
         }
 
         var others = byId(similarity.findNames(found.stream().map(Found::otherId).toList()));
@@ -227,48 +295,137 @@ public class NameSquattingService {
                 pairs.merge(pair.lookalikeId(), pair, Pair::earlierAnchor);
             }
         }
+        return lookedUp;
     }
 
-    /** Allow the look-alike alongside the other extension, so the pair is no longer reported. */
-    @Transactional(rollbackOn = ErrorResultException.class)
+    /**
+     * Look up from their own side the look-alikes that were only found from their anchor's, so each sits
+     * under the earliest extension it resembles whichever page found it, and pages agree on its group.
+     * None is looked up once the {@code deadline} has passed.
+     */
+    private void anchorAtTheEarliest(Map<Long, Pair> pairs, Set<Long> probed, long deadline) {
+        var unprobed = pairs.keySet().stream().filter(id -> !probed.contains(id)).toList();
+        if (unprobed.isEmpty()) {
+            return;
+        }
+        var names = byId(similarity.findNames(unprobed));
+        var allowed = check.allowedPartners(unprobed);
+
+        var found = new ArrayList<Found>();
+        for (var lookalikeId : unprobed) {
+            if (passed(deadline)) {
+                break;
+            }
+            var lookalikeNames = names.get(lookalikeId);
+            if (lookalikeNames != null) {
+                var candidate = new Candidate(lookalikeId, pairs.get(lookalikeId).flaggedAt(), null);
+                found.addAll(lookUp(candidate, lookalikeNames, allowed.getOrDefault(lookalikeId, Set.of())));
+            }
+        }
+
+        var others = byId(similarity.findNames(found.stream().map(Found::otherId).toList()));
+        for (var match : found) {
+            var other = others.get(match.otherId());
+            if (other == null) {
+                continue;
+            }
+            var pair = Pair.of(match, other);
+            // Extensions published after the look-alike resemble it, but are not on this page.
+            if (pair.lookalikeId() == match.candidate().extensionId()) {
+                pairs.merge(pair.lookalikeId(), pair, Pair::earlierAnchor);
+            }
+        }
+    }
+
+    /**
+     * The candidate's matches, one {@link Found} per other extension. The earliest published are looked
+     * up first, so the limit on matches never cuts off the extension the candidate should be grouped under.
+     */
+    private List<Found> lookUp(Candidate candidate, ExtensionNames names, Set<Long> allowedPartners) {
+        var probe = check.probe(names.namespaceName(), names.name(), names.displayNames())
+                .excluding(allowedPartners)
+                .keepingEarliestFirst();
+        return check.findMatches(probe).stream()
+                .collect(Collectors.groupingBy(Match::extensionId, LinkedHashMap::new, Collectors.toList()))
+                .entrySet()
+                .stream()
+                .map(entry -> new Found(candidate, names, entry.getKey(), entry.getValue()))
+                .toList();
+    }
+
+    /**
+     * Allow the look-alike alongside the other extension, so the pair is no longer reported.
+     * <p>
+     * Deliberately not transactional, like {@link #findCollisions}: the lookups run in transactions of
+     * their own, and the insert is a single statement.
+     *
+     * @throws ErrorResultException with 503 when a lookup ran out of its statement timeout
+     */
     public ResultJson allow(NameSquattingJson.AllowRequest request, UserData admin) throws ErrorResultException {
         var reason = validReason(request.reason());
-        var lookalike = findExtension(request.namespace(), request.extension());
-        var other = findExtension(request.otherNamespace(), request.otherExtension());
-        if (lookalike.getId() == other.getId()) {
+        var lookalikeId = findExtension(request.namespace(), request.extension()).getId();
+        var otherId = findExtension(request.otherNamespace(), request.otherExtension()).getId();
+        if (lookalikeId == otherId) {
             throw new ErrorResultException("An extension cannot be allowed alongside itself", HttpStatus.BAD_REQUEST);
         }
-        if (allows.findPair(lookalike.getId(), other.getId()).isPresent()) {
-            return ResultJson.success("Already allowed " + toId(lookalike) + " alongside " + toId(other));
+        var names = byId(similarity.findNames(List.of(lookalikeId, otherId)));
+        var pairName = toId(names.get(lookalikeId)) + " alongside " + toId(names.get(otherId));
+        var alreadyAllowed = ResultJson.success("Already allowed " + pairName);
+        if (allows.findPair(lookalikeId, otherId).isPresent()) {
+            return alreadyAllowed;
         }
 
-        var lookalikeNames = similarity.findNames(List.of(lookalike.getId())).getFirst();
-        var closest = check
-                .findMatches(lookalikeNames.namespaceName(), lookalikeNames.name(), lookalikeNames.displayNames())
-                .stream()
-                .filter(match -> match.extensionId() == other.getId())
-                .min(NameSimilarityCheckService.CLOSEST_FIRST)
-                .orElseThrow(
-                        () -> new ErrorResultException(
-                                toId(lookalike) + " no longer resembles " + toId(other)
-                                        + ", so there is nothing to allow",
-                                HttpStatus.BAD_REQUEST));
+        var closest = stoppingAtTimeout(() -> closestEitherWay(names, lookalikeId, otherId));
+        if (closest == null) {
+            throw new ErrorResultException(
+                    toId(names.get(lookalikeId)) + " no longer resembles " + toId(names.get(otherId))
+                            + ", so there is nothing to allow",
+                    HttpStatus.BAD_REQUEST);
+        }
 
         var allow = new NameSimilarityAllow();
-        allow.setExtensionId(lookalike.getId());
-        allow.setOtherExtensionId(other.getId());
+        allow.setExtensionId(lookalikeId);
+        allow.setOtherExtensionId(otherId);
         allow.setField(closest.field());
         allow.setSimilarity(closest.similarity());
-        allow.setLookalikeValue(closest.probeValue());
-        allow.setOtherValue(closest.value());
+        allow.setLookalikeValue(closest.lookalikeValue());
+        allow.setOtherValue(closest.otherValue());
         allow.setReason(reason);
         allow.setDecidedById(admin.getId());
         allow.setDecidedAt(TimeUtil.getCurrentUTC());
-        allows.save(allow);
+        // Another admin may have allowed the pair since findPair.
+        if (!similarity.insertAllow(allow)) {
+            return alreadyAllowed;
+        }
 
-        var result = ResultJson.success("Allowed " + toId(lookalike) + " alongside " + toId(other));
+        var result = ResultJson.success("Allowed " + pairName);
         logs.logAction(admin, result);
         return result;
+    }
+
+    /**
+     * The closest match of the pair, looked up from the look-alike's side and then from the other's: the
+     * dashboard may have found it from either, and short values only match exactly when they are probed.
+     */
+    private @Nullable AllowedMatch closestEitherWay(Map<Long, ExtensionNames> names, long lookalikeId, long otherId) {
+        var closest = closestMatch(names.get(lookalikeId), otherId);
+        if (closest != null) {
+            return new AllowedMatch(closest.field(), closest.similarity(), closest.probeValue(), closest.value());
+        }
+        closest = closestMatch(names.get(otherId), lookalikeId);
+        return closest == null
+                ? null
+                : new AllowedMatch(closest.field(), closest.similarity(), closest.value(), closest.probeValue());
+    }
+
+    /** The closest match of the probed extension with the other, looked up for the other alone. */
+    private @Nullable Match closestMatch(@Nullable ExtensionNames probed, long otherId) {
+        if (probed == null) {
+            return null;
+        }
+        var probe = check.probe(probed.namespaceName(), probed.name(), probed.displayNames())
+                .onlyExtensions(List.of(otherId));
+        return check.findMatches(probe).stream().min(NameSimilarityCheckScanner.CLOSEST_FIRST).orElse(null);
     }
 
     /**
@@ -302,10 +459,9 @@ public class NameSquattingService {
     /** The allowed look-alikes, the most recently allowed first, each with every pair it was allowed in. */
     @Transactional
     public NameSquattingJson.Allowlist findAllowlist(int page, int size) {
-        // One more than asked tells whether there is a next page.
-        var extensionIds = allows.findAllowedExtensionIds(PageRequest.of(page, size + 1));
-        var hasMore = extensionIds.size() > size;
-        var pageIds = hasMore ? extensionIds.subList(0, size) : extensionIds;
+        var slice = allows.findAllowedExtensionIds(PageRequest.of(page, size));
+        var pageIds = slice.getContent();
+        var hasMore = slice.hasNext();
 
         var pageAllows = allows.findByExtensionIdInOrderByDecidedAtDesc(pageIds);
         var involved = new HashSet<Long>(pageIds);
@@ -652,10 +808,6 @@ public class NameSquattingService {
         return names.stream().collect(Collectors.toMap(ExtensionNames::id, Function.identity()));
     }
 
-    private static String toId(Extension extension) {
-        return extension.getNamespace().getName() + "." + extension.getName();
-    }
-
     private static String toId(@Nullable ExtensionNames names) {
         return names == null ? "a removed extension" : names.namespaceName() + "." + names.name();
     }
@@ -682,6 +834,14 @@ public class NameSquattingService {
                 pair.flaggedAt() != null ? TimeUtil.toUTCString(pair.flaggedAt()) : null);
     }
 
+    /** How a pair being allowed compares, with each value on its own side. */
+    private record AllowedMatch(
+            NameSimilarityField field,
+            float similarity,
+            String lookalikeValue,
+            String otherValue
+    ) {}
+
     /** A candidate's matches with one other extension, as looked up from the candidate's side. */
     private record Found(Candidate candidate, ExtensionNames candidateNames, long otherId, List<Match> matches) {}
 
@@ -696,7 +856,7 @@ public class NameSquattingService {
     ) {
         static Pair of(Found found, ExtensionNames other) {
             var candidateFirst = PUBLISHED_FIRST.compare(found.candidateNames(), other) < 0;
-            var sorted = found.matches().stream().sorted(NameSimilarityCheckService.CLOSEST_FIRST).toList();
+            var sorted = found.matches().stream().sorted(NameSimilarityCheckScanner.CLOSEST_FIRST).toList();
             // Matches are looked up from the candidate's side: value is the other extension's.
             var matches = sorted.stream()
                     .map(

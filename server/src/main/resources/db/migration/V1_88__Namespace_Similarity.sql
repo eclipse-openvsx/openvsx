@@ -2,9 +2,9 @@
 -- names resemble each other (see NamespaceSimilarityJooqRepository), and the pairs an admin allowed.
 -- pg_trgm (V1_86) and fuzzystrmatch (V1_58) are already in place.
 --
--- Adding the foreign keys and building the index block writes to namespace. The table is small (tens of
--- thousands of rows), so the pause is short; lock_timeout makes the migration give up, to be retried,
--- rather than queue every writer behind it.
+-- Adding the foreign keys briefly blocks writes to namespace; lock_timeout makes the migration give up, to
+-- be retried, rather than queue every writer behind it. The trigram index on namespace names is built
+-- CONCURRENTLY by V1_89, which cannot share a transaction with these statements.
 SET LOCAL lock_timeout = '5s';
 
 -- name_similarity_allow (V1_86) also holds allowed pairs of namespaces: field 'NAMESPACE' marks them,
@@ -34,8 +34,3 @@ CREATE UNIQUE INDEX IF NOT EXISTS name_similarity_allow_namespace_pair_idx
 -- The unique index leads with LEAST(...), so it cannot serve the ON DELETE CASCADE lookups by either column.
 CREATE INDEX IF NOT EXISTS name_similarity_allow_namespace_idx ON public.name_similarity_allow (namespace_id);
 CREATE INDEX IF NOT EXISTS name_similarity_allow_other_namespace_idx ON public.name_similarity_allow (other_namespace_id);
-
--- Finds the namespaces whose name resembles a given one with the % operator.
-CREATE INDEX IF NOT EXISTS namespace_name_trgm_idx
-    ON public.namespace
-    USING gin (lower(name) gin_trgm_ops);

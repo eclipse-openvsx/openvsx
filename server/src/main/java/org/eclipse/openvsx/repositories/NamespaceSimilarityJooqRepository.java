@@ -32,7 +32,6 @@ import static org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.requ
 import static org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.setLocal;
 import static org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.similarity;
 import static org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.trigramMatch;
-import static org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.withStatementTimeout;
 
 /**
  * Pairs of namespaces whose names resemble each other, for the name squatting admin dashboard.
@@ -115,10 +114,8 @@ public class NamespaceSimilarityJooqRepository {
     @Transactional
     public List<Pair> findSimilarPairs(Duration statementTimeout) {
         requireTimeout(statementTimeout);
-        return withStatementTimeout(dsl, statementTimeout, () -> {
-            applyThreshold(dsl);
-            return pairsQuery(dsl).fetch(NamespaceSimilarityJooqRepository::toPair);
-        });
+        applySettings(dsl, statementTimeout);
+        return pairsQuery(dsl).fetch(NamespaceSimilarityJooqRepository::toPair);
     }
 
     /**
@@ -152,9 +149,9 @@ public class NamespaceSimilarityJooqRepository {
         return new Comparison(editDistance, similarity, separatorOnly, resembles);
     }
 
-    /** The % operator compares against this setting. */
-    static void applyThreshold(DSLContext tx) {
-        setLocal(tx, "pg_trgm.similarity_threshold", Float.toString(PREFILTER_THRESHOLD));
+    /** The statement timeout, and the threshold the % operator compares against. */
+    static void applySettings(DSLContext tx, Duration statementTimeout) {
+        setLocal(tx, statementTimeout, Float.toString(PREFILTER_THRESHOLD));
     }
 
     static ResultQuery<? extends Record> pairsQuery(DSLContext tx) {

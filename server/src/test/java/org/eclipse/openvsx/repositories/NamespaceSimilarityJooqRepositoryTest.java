@@ -177,7 +177,7 @@ class NamespaceSimilarityJooqRepositoryTest extends AbstractPostgresContainerTes
 
     @Test
     void probesTheTrigramIndex() {
-        NamespaceSimilarityJooqRepository.applyThreshold(dsl);
+        NamespaceSimilarityJooqRepository.applySettings(dsl, TIMEOUT);
         // The fixture table is nearly empty, so the planner would rather read it whole.
         dsl.execute("SET LOCAL enable_seqscan = off");
 
@@ -197,15 +197,16 @@ class NamespaceSimilarityJooqRepositoryTest extends AbstractPostgresContainerTes
     }
 
     @Test
-    void putsTheStatementTimeoutBackAfterTheLookup() {
-        dsl.execute("SET LOCAL statement_timeout = '42s'");
+    void appliesTheStatementTimeoutAndThreshold() {
+        NamespaceSimilarityJooqRepository.applySettings(dsl, TIMEOUT);
 
-        repo.findSimilarPairs(TIMEOUT);
+        assertThat(currentSetting("statement_timeout")).isEqualTo("10s");
+        assertThat(currentSetting("pg_trgm.similarity_threshold"))
+                .isEqualTo(Float.toString(NamespaceSimilarityJooqRepository.PREFILTER_THRESHOLD));
+    }
 
-        assertThat(
-                dsl.select(DSL.function("current_setting", String.class, DSL.inline("statement_timeout")))
-                        .fetchOne(0, String.class))
-                .isEqualTo("42s");
+    private String currentSetting(String setting) {
+        return dsl.select(DSL.function("current_setting", String.class, DSL.inline(setting))).fetchOne(0, String.class);
     }
 
     @Test

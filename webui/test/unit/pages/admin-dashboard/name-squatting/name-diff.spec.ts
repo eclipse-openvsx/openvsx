@@ -40,6 +40,14 @@ describe('diffNames', () => {
         expect(b).toEqual([{ text: 'go', changed: false }]);
     });
 
+    // 'İ' lowercases to two code units, which must not shift the comparison of what follows.
+    it('marks a differing suffix after a character whose lowercase is longer', () => {
+        const [a, b] = diffNames('İx', 'İy');
+
+        expect(changed(a)).toEqual(['x']);
+        expect(changed(b)).toEqual(['y']);
+    });
+
     it('handles an empty name', () => {
         expect(diffNames('', 'abc')).toEqual([[], [{ text: 'abc', changed: true }]]);
     });

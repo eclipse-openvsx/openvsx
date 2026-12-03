@@ -21,14 +21,29 @@ const csrfToken = () => jsonResponse({ header: 'X-XSRF-TOKEN', value: 'token' })
 describe('admin name squatting requests', () => {
     afterEach(() => vi.unstubAllGlobals());
 
-    it('asks for the collisions batch at the offset it was given', async () => {
-        const fetchMock = stubFetch(jsonResponse({ groups: [], nextOffset: 0, hasMore: false }));
+    it('asks for the first collisions batch without a cursor', async () => {
+        const fetchMock = stubFetch(jsonResponse({ groups: [], next: {}, hasMore: false }));
         const service = new ExtensionRegistryService('https://registry.test');
 
-        await service.admin.getNameSquattingCollisions(new AbortController().signal, 50, 25);
+        await service.admin.getNameSquattingCollisions(new AbortController().signal, {}, 25);
 
         expect(String(fetchMock.mock.calls[0][0])).toBe(
-            'https://registry.test/admin/name-squatting/collisions?offset=50&size=25'
+            'https://registry.test/admin/name-squatting/collisions?size=25'
+        );
+    });
+
+    it('passes the id to resume after once the cursor has one', async () => {
+        const fetchMock = stubFetch(jsonResponse({ groups: [], next: {}, hasMore: false }));
+        const service = new ExtensionRegistryService('https://registry.test');
+
+        await service.admin.getNameSquattingCollisions(
+            new AbortController().signal,
+            { flaggedBefore: '2026-11-27T14:10:36.123456', flaggedBeforeScanId: 42, afterId: 7 },
+            25
+        );
+
+        expect(String(fetchMock.mock.calls[0][0])).toBe(
+            'https://registry.test/admin/name-squatting/collisions?flaggedBefore=2026-11-27T14%3A10%3A36.123456&flaggedBeforeScanId=42&afterId=7&size=25'
         );
     });
 

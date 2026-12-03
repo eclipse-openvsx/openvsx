@@ -73,7 +73,7 @@ module.exports = function (argv: string[]): void {
         .action((extensionFile: string, { target, packagePath, baseContentUrl, baseImagesUrl, yarn, followSymlinks, preRelease, allowMissingRepository, dependencies, skipDuplicate, packageVersion, trustedPublishing, idToken, oidcAudience, registrationCode }) => {
             if (extensionFile !== undefined && packagePath !== undefined) {
                 console.error('\u274c  Please specify either a package file or a package path, but not both.\n');
-                publishCmd.help();
+                publishCmd.help({ error: true });
             }
             const { registryUrl, pat, debug } = program.opts();
             publish({ extensionFile, registryUrl, pat, targets: typeof target === 'string' ? [target] : target, packagePath: typeof packagePath === 'string' ? [packagePath] : packagePath, baseContentUrl, baseImagesUrl, yarn, followSymlinks, preRelease, allowMissingRepository, dependencies, skipDuplicate, packageVersion, trustedPublishing, idToken, oidcAudience, registrationCode })
@@ -192,8 +192,8 @@ module.exports = function (argv: string[]): void {
     const logoutCmd = program.command('logout <namespace>');
     logoutCmd.description('Removes a namespace from the list of known namespaces')
         .action((namespace: string) => {
-            const { debug } = program.opts();
-            logout(namespace).catch(handleError(debug));
+            const { registryUrl, debug } = program.opts();
+            logout({ namespace, registryUrl }).catch(handleError(debug));
         });
 
     // 'command:*' is deprecated in favor of catching the commander.unknownCommand error, but that
@@ -207,8 +207,7 @@ module.exports = function (argv: string[]): void {
             console.error(`Unknown command '${actualCommand}', did you mean '${suggestion}'?\n`);
         else
             console.error(`Unknown command '${actualCommand}'.\n`);
-        process.exitCode = 1;
-        program.help();
+        program.help({ error: true });
     });
 
     if (argv.length <= 2) {

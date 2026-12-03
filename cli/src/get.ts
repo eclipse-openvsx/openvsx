@@ -11,9 +11,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as semver from 'semver';
-import { Registry, Extension } from "./registry";
-import { matchExtensionId, addEnvOptions, rejectError } from './util';
+import { Registry, Extension, Versions } from "./registry";
+import { matchExtensionId, addEnvOptions, StatusError } from './util';
 import { GetOptions } from './get-options';
+
+const VERSION_PAGE_SIZE = 100;
 
 /**
  * Downloads an extension or its metadata.
@@ -31,7 +33,7 @@ export async function getExtension(options: GetOptions): Promise<void> {
         throw new Error(extension.error);
     }
 
-    const matchingVersion = await findMatchingVersion(registry, extension, options.version);
+    const matchingVersion = await findMatchingVersion(registry, extension, options.version, options.target);
     if (matchingVersion.error) {
         throw new Error(matchingVersion.error);
     }
@@ -43,20 +45,51 @@ export async function getExtension(options: GetOptions): Promise<void> {
     }
 }
 
-function findMatchingVersion(registry: Registry, extension: Extension, constraint?: string): Promise<Extension> {
+async function findMatchingVersion(registry: Registry, extension: Extension, constraint?: string, target?: string): Promise<Extension> {
     if (!constraint || semver.satisfies(extension.version, constraint)) {
-        return Promise.resolve(extension);
+        return extension;
     }
-    for (const version of Object.keys(extension.allVersions)) {
-        if (!isAlias(extension, version) && semver.satisfies(version, constraint)) {
-            try {
-                return registry.getJson(new URL(extension.allVersions[version]));
-            } catch (err) {
-                return rejectError(err);
+    const versions = Object.keys(extension.allVersions).filter(version => !isAlias(extension, version));
+    const version = semver.maxSatisfying(versions, constraint);
+    if (version) {
+        return registry.getJson(new URL(extension.allVersions[version]));
+    }
+    // allVersions only lists the highest versions the server returns, so look further back.
+    const allVersions = await getAllVersions(registry, extension, target);
+    const olderVersion = semver.maxSatisfying(Object.keys(allVersions), constraint);
+    if (olderVersion) {
+        return registry.getJson(new URL(allVersions[olderVersion]));
+    }
+    throw new Error(`Extension ${extension.namespace}.${extension.name} has no published version matching '${constraint}'`);
+}
+
+/**
+ * Maps every published version to its metadata URL. A registry that answers the first page with 404
+ * has no versions endpoint and yields no versions.
+ */
+async function getAllVersions(registry: Registry, extension: Extension, target?: string): Promise<{ [version: string]: string }> {
+    const versions: { [version: string]: string } = {};
+    let offset = 0;
+    for (;;) {
+        let page: Versions;
+        try {
+            page = await registry.getVersions(extension.namespace, extension.name, target, VERSION_PAGE_SIZE, offset);
+        } catch (err) {
+            if (offset === 0 && (err as StatusError).status === 404) {
+                return {};
             }
+            throw err;
+        }
+        if (page.error) {
+            throw new Error(page.error);
+        }
+        const pageVersions = Object.entries(page.versions ?? {});
+        pageVersions.forEach(([version, url]) => versions[version] = url);
+        offset += pageVersions.length;
+        if (pageVersions.length === 0 || offset >= page.totalSize) {
+            return versions;
         }
     }
-    return Promise.reject(new Error(`Extension ${extension.namespace}.${extension.name} has no published version matching '${constraint}'`));
 }
 
 function isAlias(extension: Extension, version: string): boolean {
@@ -72,7 +105,7 @@ async function printMetadata(registry: Registry, extension: Extension, output?: 
     let filePath: string | undefined;
     const stats = fs.statSync(output, { throwIfNoEntry: false });
     if (stats?.isDirectory() || !stats && output.endsWith(path.sep)) {
-        const fileName = `${extension.namespace}.${extension.name}-${extension.version}.json`;
+        const fileName = checkFileName(`${extension.namespace}.${extension.name}-${extension.version}.json`);
         filePath = path.resolve(process.cwd(), output, fileName);
     } else {
         filePath = path.resolve(process.cwd(), output);
@@ -86,21 +119,42 @@ async function download(registry: Registry, extension: Extension, output?: strin
     if (!downloadUrl) {
         throw new Error(`Extension ${extension.namespace}.${extension.name} does not provide a download URL.`);
     }
-    const fileNameIndex = downloadUrl.lastIndexOf('/');
-    const fileName = decodeURIComponent(downloadUrl.substring(fileNameIndex + 1));
     let filePath: string | undefined;
     if (output) {
         const stats = fs.statSync(output, { throwIfNoEntry: false });
         if (stats?.isDirectory() || !stats && output.endsWith(path.sep)) {
-            filePath = path.resolve(process.cwd(), output, fileName);
+            filePath = path.resolve(process.cwd(), output, downloadFileName(downloadUrl));
         } else {
             filePath = path.resolve(process.cwd(), output);
         }
     } else {
-        filePath = path.resolve(process.cwd(), fileName);
+        filePath = path.resolve(process.cwd(), downloadFileName(downloadUrl));
     }
     await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
     const target = extension.targetPlatform !== 'universal' ? '@' + extension.targetPlatform : '';
     console.log(`Downloading ${extension.namespace}.${extension.name}-${extension.version}${target} to ${filePath}`);
     await registry.download(filePath, new URL(downloadUrl));
+}
+
+function downloadFileName(downloadUrl: string): string {
+    const encoded = downloadUrl.substring(downloadUrl.lastIndexOf('/') + 1);
+    let fileName: string;
+    try {
+        fileName = decodeURIComponent(encoded);
+    } catch {
+        throw new Error(`The registry returned an invalid file name: ${JSON.stringify(encoded)}`);
+    }
+    return checkFileName(fileName);
+}
+
+/**
+ * Rejects a file name from the registry that is not a plain name, so the file cannot be written
+ * outside the target directory. Windows trims trailing dots and spaces and maps reserved names to devices.
+ */
+function checkFileName(fileName: string): string {
+    // eslint-disable-next-line no-control-regex -- matching control characters is the point
+    if (fileName === '' || /[/\\:\x00-\x1f\x7f]|[. ]$/.test(fileName) || /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(fileName)) {
+        throw new Error(`The registry returned an invalid file name: ${JSON.stringify(fileName)}`);
+    }
+    return fileName;
 }

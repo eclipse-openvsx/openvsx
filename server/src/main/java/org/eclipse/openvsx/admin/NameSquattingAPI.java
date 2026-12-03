@@ -20,6 +20,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -69,7 +70,7 @@ public class NameSquattingAPI {
     @CrossOrigin
     @Operation(
         summary = "List look-alikes, grouped under the extension each resembles that was published first",
-        description = "Looks up again the extensions the NAME_SIMILARITY publish check flagged, the most recently "
+        description = "Looks up again the extensions the NAME_SIMILARITY scanner flagged, the most recently "
                 + "flagged first, then those sharing a display name with another namespace's extension. Allowed "
                 + "pairs and pairs within one namespace are left out."
     )
@@ -87,9 +88,15 @@ public class NameSquattingAPI {
         )
     )
     public ResponseEntity<NameSquattingJson.Collisions> getCollisions(
-            @RequestParam(defaultValue = "0")
-            @Parameter(description = "The nextOffset of the previous page, 0 for the first")
-            @Min(value = 0, message = "parameter must not be negative") int offset,
+            @RequestParam(required = false)
+            @Parameter(description = "The next.flaggedBefore of the previous page, absent for the first")
+            @Nullable String flaggedBefore,
+            @RequestParam(required = false)
+            @Parameter(description = "The next.flaggedBeforeScanId of the previous page, absent for the first")
+            @Nullable Long flaggedBeforeScanId,
+            @RequestParam(required = false)
+            @Parameter(description = "The next.afterId of the previous page, when it has one")
+            @Nullable Long afterId,
             @RequestParam(defaultValue = "25")
             @Parameter(description = "How many candidates to look up per batch")
             @Min(value = 1, message = "parameter must be positive")
@@ -97,7 +104,10 @@ public class NameSquattingAPI {
     ) {
         admins.checkPermission(Permission.MANAGE_EXTENSIONS);
         try {
-            return ResponseEntity.ok(nameSquatting.findCollisions(offset, size));
+            return ResponseEntity.ok(
+                    nameSquatting.findCollisions(
+                            new NameSquattingJson.Cursor(flaggedBefore, flaggedBeforeScanId, afterId),
+                            size));
         } catch (ErrorResultException exc) {
             throw toResponseStatus(exc);
         }

@@ -28,12 +28,6 @@ undocumented ovsx.scanning.enabled
 undocumented ovsx.scanning.max-archive-size-bytes
 undocumented ovsx.scanning.max-entry-count
 undocumented ovsx.scanning.max-single-file-bytes
-undocumented ovsx.scanning.name-similarity.display-name-threshold
-undocumented ovsx.scanning.name-similarity.enabled
-undocumented ovsx.scanning.name-similarity.max-matches
-undocumented ovsx.scanning.name-similarity.min-fuzzy-length
-undocumented ovsx.scanning.name-similarity.name-threshold
-undocumented ovsx.scanning.name-similarity.statement-timeout
 undocumented ovsx.scanning.namespace-ownership-check.check-active-extensions
 undocumented ovsx.scanning.namespace-ownership-check.enabled
 undocumented ovsx.scanning.namespace-ownership-check.enforced
@@ -57,11 +51,3 @@ undocumented ovsx.scanning.secret-detection.rules-path
 undocumented ovsx.scanning.secret-detection.suppression-markers
 undocumented ovsx.scanning.secret-detection.timeout-check-interval
 undocumented ovsx.scanning.secret-detection.timeout-seconds
-undocumented ovsx.scanning.similarity.allow-similarity-to-own-names
-undocumented ovsx.scanning.similarity.enabled
-undocumented ovsx.scanning.similarity.enforced
-undocumented ovsx.scanning.similarity.only-check-new-extensions
-undocumented ovsx.scanning.similarity.only-protect-verified-names
-undocumented ovsx.scanning.similarity.required
-undocumented ovsx.scanning.similarity.similarity-threshold
-undocumented ovsx.scanning.similarity.skip-if-publisher-verified

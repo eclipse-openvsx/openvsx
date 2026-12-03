@@ -22,8 +22,9 @@ export interface DiffSegment {
  * as the similarity check does. Each name keeps its own spelling in the segments.
  */
 export function diffNames(a: string, b: string): [DiffSegment[], DiffSegment[]] {
-    const lowerA = a.toLowerCase();
-    const lowerB = b.toLowerCase();
+    // Per character: lowercasing a whole name can change its length (İ) and shift the indices.
+    const lowerA = a.split('').map(c => c.toLowerCase());
+    const lowerB = b.split('').map(c => c.toLowerCase());
     // lcs[i][j]: length of the longest common subsequence of lowerA from i and lowerB from j
     const lcs = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
     for (let i = a.length - 1; i >= 0; i--) {

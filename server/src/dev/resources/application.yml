@@ -219,7 +219,7 @@ ovsx:
       enforced: false
       required: false
     similarity:
-      enabled: true
+      enabled: false  # deprecated, superseded by name-similarity
       enforced: false
       required: false
       similarity-threshold: 0.15
@@ -229,6 +229,8 @@ ovsx:
       only-check-new-extensions: true
     name-similarity:
       enabled: true
+      enforced: false
+      required: false
       name-threshold: 0.7
       display-name-threshold: 0.7
       min-fuzzy-length: 4

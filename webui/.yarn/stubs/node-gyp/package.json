@@ -1,0 +1,6 @@
+{
+    "name": "node-gyp",
+    "version": "0.0.0",
+    "description": "Empty stand-in for node-gyp, which yarn adds to build fsevents. Install scripts are disabled, so it never runs, and this keeps tar out of the lockfile",
+    "private": true
+}

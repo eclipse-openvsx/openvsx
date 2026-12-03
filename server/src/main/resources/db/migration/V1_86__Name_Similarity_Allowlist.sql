@@ -1,5 +1,5 @@
 -- Trigram similarity (similarity(), the % operator and the gin_trgm_ops index class) behind the
--- NAME_SIMILARITY publish check and the name squatting admin dashboard. pg_trgm is a trusted
+-- NAME_SIMILARITY scanner and the name squatting admin dashboard. pg_trgm is a trusted
 -- extension since PostgreSQL 13, so a database owner without superuser rights can create it.
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 

@@ -8,11 +8,29 @@ Releases up to and including v1.2.0 were backfilled from the GitHub release note
 
 ### Added
 
-- The `NAME_SIMILARITY` publish check flags a version whose extension name or display name matches or resembles another namespace's active extension, without ever blocking publication; it runs while scanning is enabled and is configured by `ovsx.scanning.name-similarity.*`
-- `GET /admin/name-squatting/collisions` looks flagged extensions, and those sharing a display name across namespaces, up again and groups each look-alike under the extension it resembles that was published first; `GET`, `POST` and `DELETE /admin/name-squatting/allowlist` manage the allowed pairs, which stop being reported; all require `manage_extensions`
-- **Upgrade:** migration `V1_86` creates the `pg_trgm` extension, which the database owner can do since PostgreSQL 13, and the `name_similarity_allow` table; `V1_87` builds trigram indexes on `extension` and `extension_version` and an index on `extension_validation_failure` that block writes to those tables while building and give up after waiting 5 s for a lock, so to avoid the pause create them `CONCURRENTLY` beforehand as `V1_87` describes
-- `GET /admin/name-squatting/namespaces` lists pairs of namespaces whose names are within an edit or two of each other or differ only in separators, by default only those whose more downloaded namespace counts as popular by `ovsx.scanning.name-similarity.popular-namespace-downloads` and `popular-namespace-ratio`; `POST` and `GET /admin/name-squatting/namespaces/allowlist` manage allowed namespace pairs, and `DELETE /admin/name-squatting/allowlist/{id}` removes either kind; all require `manage_extensions`
-- **Upgrade:** migration `V1_88` lets `name_similarity_allow` hold pairs of namespaces and builds a trigram index on `namespace` names, which blocks writes to `namespace` while building and gives up after waiting 5 s for a lock
+- Backfill uploads can skip the aggregate refresh (`refresh=false`), and `POST /admin/api/analytics/downloads/refresh` refreshes a range of days once ([#2454](https://github.com/eclipse-openvsx/openvsx/pull/2454))
+- The `NAME_SIMILARITY` scanner flags a version whose name or display name resembles another namespace's active extension, after publication and by default without enforcing; configured by `ovsx.scanning.name-similarity.*` ([#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
+- `/admin/name-squatting/collisions` and `/admin/name-squatting/allowlist` let admins with `manage_extensions` review look-alike extensions and allow pairs that are not squatting ([#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
+- **Upgrade:** `V1_86` creates the `pg_trgm` extension and `V1_87` builds three indexes `CONCURRENTLY`, which delays the first start but not writes; Flyway now takes its PostgreSQL advisory lock per session, so a pooler must run in session mode ([doc/deployment.md](../doc/deployment.md#name-similarity-indexes), [#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
+- `GET /admin/name-squatting/namespaces` lists pairs of namespaces whose names are within an edit or two of each other or differ only in separators, by default only those whose more downloaded namespace counts as popular by `ovsx.scanning.name-similarity.popular-namespace-downloads` and `popular-namespace-ratio`; `POST` and `GET /admin/name-squatting/namespaces/allowlist` manage allowed namespace pairs, and `DELETE /admin/name-squatting/allowlist/{id}` removes either kind; all require `manage_extensions` ([#2447](https://github.com/eclipse-openvsx/openvsx/pull/2447))
+- **Upgrade:** `V1_88` lets `name_similarity_allow` hold pairs of namespaces, and `V1_89` builds a trigram index on `namespace` names `CONCURRENTLY` ([#2447](https://github.com/eclipse-openvsx/openvsx/pull/2447))
+
+### Deprecated
+
+- The Levenshtein similarity publish check (`NAME_SQUATTING`, `ovsx.scanning.similarity.*`) is superseded by the `NAME_SIMILARITY` scanner and will be removed in a future release; it logs a warning on startup when enabled ([#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
+
+### Fixed
+
+- Adding, removing or changing a namespace member through `/user/namespace/{namespace}/role` now refreshes the cached namespace details, so the `verified` flag no longer stays stale after an owner change
+- A failed asynchronous publish is retried again (up to 3 times, an `Error` is not retried), and the uploaded package is kept until the last attempt instead of being deleted after the first ([#2449](https://github.com/eclipse-openvsx/openvsx/issues/2449))
+- Namespace details are cached under one key whatever the case of the namespace name in the request, so a differently-cased URL no longer serves stale details after a member, details or logo change ([#2445](https://github.com/eclipse-openvsx/openvsx/issues/2445))
+- Deleting an extension is no longer refused because of removed versions of other extensions that depended on it ([#2441](https://github.com/eclipse-openvsx/openvsx/issues/2441))
+- The Redis cluster client refreshes its node list every 60 seconds, so the rate-limit, gitleaks rules and settings update subscribers reconnect after the cluster nodes change address instead of failing with "No reachable node in cluster" until restart
+
+### Dependencies
+
+- Remove the unused `micrometer-tracing-bridge-otel` and `opentelemetry-exporter-zipkin` dependencies and the 1.64.0 exporter pin; traces are still exported to Zipkin through Brave ([#2432](https://github.com/eclipse-openvsx/openvsx/issues/2432))
+- Bump Spring Boot to 4.0.10, with Jackson 2.21.8 and 3.1.8, Jetty 12.1.15 and Netty 4.2.20.Final
 
 ## [1.4.0] - 2026-11-09
 

@@ -74,7 +74,7 @@ jobs:
           --production
 
     - name: Upload SBOM
-      uses: eclipse-csi/workflows/upload-sbom@a5993190de939557abd37e9d7a7ecfee80660876
+      uses: eclipse-csi/workflows/upload-sbom@d2d3dbbc0a1907f41892c1698b3c6353235c87cb
       with:
         sbom-file: source/${{ env.COMPONENT }}/bom.json
         # NOTE: Upload will fail for a non-registered 'product-name'.

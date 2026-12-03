@@ -27,9 +27,11 @@ import org.springframework.boot.transaction.autoconfigure.TransactionAutoConfigu
 import org.springframework.context.annotation.ComponentScan.Filter;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.FilterType;
+import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 
 import org.eclipse.openvsx.AbstractPostgresContainerTest;
+import org.eclipse.openvsx.FlywayConfig;
 import org.eclipse.openvsx.entities.Namespace;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -60,6 +62,7 @@ class NamespaceRepositoryTest extends AbstractPostgresContainerTest {
         }
     )
     @EntityScan("org.eclipse.openvsx.entities")
+    @Import(FlywayConfig.class)
     @EnableJpaRepositories(
         basePackageClasses = NamespaceRepository.class,
         includeFilters = @Filter(type = FilterType.ASSIGNABLE_TYPE, classes = NamespaceRepository.class)
