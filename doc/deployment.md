@@ -176,8 +176,8 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS extension_name_trgm_idx
     USING gin (lower(name) gin_trgm_ops)
     WHERE active;
 
-CREATE INDEX CONCURRENTLY IF NOT EXISTS extension_validation_failure_type_detected_idx
-    ON public.extension_validation_failure (validation_type, detected_at DESC, scan_id DESC);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS extension_threat_type_detected_idx
+    ON public.extension_threat (scanner_type, detected_at DESC, scan_id DESC);
 ```
 
 A failed `CONCURRENTLY` build leaves an invalid index behind that `IF NOT EXISTS` will not replace, so drop it before retrying.

@@ -39,7 +39,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.eclipse.openvsx.AbstractPostgresContainerTest;
 import org.eclipse.openvsx.entities.Extension;
 import org.eclipse.openvsx.entities.ExtensionScan;
-import org.eclipse.openvsx.entities.ExtensionValidationFailure;
+import org.eclipse.openvsx.entities.ExtensionThreat;
 import org.eclipse.openvsx.entities.ExtensionVersion;
 import org.eclipse.openvsx.entities.NameSimilarityAllow;
 import org.eclipse.openvsx.entities.NameSimilarityField;
@@ -372,8 +372,8 @@ class NameSimilarityJooqRepositoryTest extends AbstractPostgresContainerTest {
     void listsFlaggedExtensionsByTheirLatestFlagNewestFirst() {
         var fixture = flaggedFixture();
 
-        // One failure per step, so the walk resumes inside a scan and between scans flagged at one instant.
-        var walked = repo.findCandidates(fixture.checkType(), null, null, 100_000, TIMEOUT, 1, 1_000);
+        // One threat per step, so the walk resumes inside a scan and between scans flagged at one instant.
+        var walked = repo.findCandidates(fixture.scannerType(), null, null, 100_000, TIMEOUT, 1, 1_000);
 
         assertThat(ofInterest(walked, fixture)).extracting(Candidate::extensionId, Candidate::flaggedAt)
                 .containsExactly(
@@ -389,8 +389,8 @@ class NameSimilarityJooqRepositoryTest extends AbstractPostgresContainerTest {
     void walkAndOneGoLookupAgree() {
         var fixture = flaggedFixture();
 
-        var walked = repo.findCandidates(fixture.checkType(), null, null, 100_000, TIMEOUT, 1, 1_000);
-        var inOneGo = repo.findCandidates(fixture.checkType(), null, null, 100_000, TIMEOUT, 1, 1);
+        var walked = repo.findCandidates(fixture.scannerType(), null, null, 100_000, TIMEOUT, 1, 1_000);
+        var inOneGo = repo.findCandidates(fixture.scannerType(), null, null, 100_000, TIMEOUT, 1, 1);
 
         assertThat(ofInterest(inOneGo, fixture)).isEqualTo(ofInterest(walked, fixture)).hasSize(6);
     }
@@ -399,8 +399,8 @@ class NameSimilarityJooqRepositoryTest extends AbstractPostgresContainerTest {
     void pagesThroughTheFlaggedExtensions() {
         var fixture = flaggedFixture();
 
-        var first = repo.findCandidates(fixture.checkType(), null, null, 1, TIMEOUT, 1, 3);
-        var page = repo.findCandidates(fixture.checkType(), first.getLast().position(), null, 2, TIMEOUT, 1, 3);
+        var first = repo.findCandidates(fixture.scannerType(), null, null, 1, TIMEOUT, 1, 3);
+        var page = repo.findCandidates(fixture.scannerType(), first.getLast().position(), null, 2, TIMEOUT, 1, 3);
 
         assertThat(first).extracting(Candidate::extensionId).containsExactly(fixture.reflagged().getId());
         assertThat(page).extracting(Candidate::extensionId)
@@ -410,14 +410,14 @@ class NameSimilarityJooqRepositoryTest extends AbstractPostgresContainerTest {
     @Test
     void pagesNeitherRepeatNorSkipWhenExtensionsAreFlaggedInBetween() {
         var fixture = flaggedFixture();
-        var first = repo.findCandidates(fixture.checkType(), null, null, 2, TIMEOUT, 1, 3);
+        var first = repo.findCandidates(fixture.scannerType(), null, null, 2, TIMEOUT, 1, 3);
 
         // Newly flagged, and listed already but flagged again: neither belongs after the first page.
         var newlyFlagged = persistExtension(namespace(), "ext" + word(), word() + " Tools");
-        flag(fixture.checkType(), newlyFlagged, FLAGGED.plusDays(2), 1, false);
-        flag(fixture.checkType(), fixture.tiedLater(), FLAGGED.plusDays(2), 1, false);
+        flag(fixture.scannerType(), newlyFlagged, FLAGGED.plusDays(2), 1, false);
+        flag(fixture.scannerType(), fixture.tiedLater(), FLAGGED.plusDays(2), 1, false);
         em.flush();
-        var page = repo.findCandidates(fixture.checkType(), first.getLast().position(), null, 2, TIMEOUT, 1, 3);
+        var page = repo.findCandidates(fixture.scannerType(), first.getLast().position(), null, 2, TIMEOUT, 1, 3);
 
         assertThat(first).extracting(Candidate::extensionId)
                 .containsExactly(fixture.reflagged().getId(), fixture.tiedLater().getId());
@@ -426,24 +426,24 @@ class NameSimilarityJooqRepositoryTest extends AbstractPostgresContainerTest {
     }
 
     @Test
-    void walkReadsFailuresOffTheirIndex() {
+    void walkReadsThreatsOffTheirIndex() {
         dsl.execute("SET LOCAL enable_seqscan = off");
         dsl.execute("SET LOCAL enable_bitmapscan = off");
 
         var plan = dsl.explain(
                 NameSimilarityJooqRepository.flaggedStepQuery(dsl, "TEST_" + word(), FLAGGED, 42L, 1024)).plan();
 
-        assertThat(plan).containsPattern("Index (Only )?Scan using extension_validation_failure_type_detected_idx")
+        assertThat(plan).containsPattern("Index (Only )?Scan using extension_threat_type_detected_idx")
                 .contains("ROW(detected_at, scan_id) <")
-                .doesNotContain("Sort Key: extension_validation_failure");
+                .doesNotContain("Sort Key: extension_threat");
     }
 
     /**
-     * Extensions flagged by a check type of their own, as the publish check would flag them, plus one
+     * Extensions flagged by a scanner type of their own, as the scanner would flag them, plus one
      * never flagged whose display name another namespace's extension (the reflagged one) shares.
      */
     private FlaggedFixture flaggedFixture() {
-        var checkType = "TEST_" + word();
+        var scannerType = "TEST_" + word();
         var sharedName = word() + " Tools";
         var reflagged = persistExtension(namespace(), "ext" + word(), sharedName);
         var tiedEarlier = persistExtension(namespace(), "ext" + word(), word() + " Tools");
@@ -454,16 +454,16 @@ class NameSimilarityJooqRepositoryTest extends AbstractPostgresContainerTest {
         inactive.setActive(false);
         var sharesDisplayName = persistExtension(namespace(), "ext" + word(), sharedName);
 
-        flag(checkType, reflagged, FLAGGED.minusDays(3), 1, false);
-        flag(checkType, otherCase, FLAGGED.minusDays(4), 1, true);
-        flag(checkType, manyMatches, FLAGGED.minusDays(2), 3, false);
-        flag(checkType, tiedEarlier, FLAGGED.minusDays(1), 2, false);
-        flag(checkType, tiedLater, FLAGGED.minusDays(1), 2, false);
-        flag(checkType, reflagged, FLAGGED, 1, false);
-        flag(checkType, inactive, FLAGGED.plusDays(1), 1, false);
+        flag(scannerType, reflagged, FLAGGED.minusDays(3), 1, false);
+        flag(scannerType, otherCase, FLAGGED.minusDays(4), 1, true);
+        flag(scannerType, manyMatches, FLAGGED.minusDays(2), 3, false);
+        flag(scannerType, tiedEarlier, FLAGGED.minusDays(1), 2, false);
+        flag(scannerType, tiedLater, FLAGGED.minusDays(1), 2, false);
+        flag(scannerType, reflagged, FLAGGED, 1, false);
+        flag(scannerType, inactive, FLAGGED.plusDays(1), 1, false);
         em.flush();
         return new FlaggedFixture(
-                checkType,
+                scannerType,
                 reflagged,
                 tiedEarlier,
                 tiedLater,
@@ -477,8 +477,8 @@ class NameSimilarityJooqRepositoryTest extends AbstractPostgresContainerTest {
         return candidates.stream().filter(candidate -> fixture.ids().contains(candidate.extensionId())).toList();
     }
 
-    /** A scan of the extension recording {@code failures} failures of the check type, all at one instant. */
-    private void flag(String checkType, Extension extension, LocalDateTime at, int failures, boolean upperCase) {
+    /** A scan of the extension recording {@code threats} threats of the scanner type, all at one instant. */
+    private void flag(String scannerType, Extension extension, LocalDateTime at, int threats, boolean upperCase) {
         var scan = new ExtensionScan();
         var namespaceName = extension.getNamespace().getName();
         scan.setNamespaceName(upperCase ? namespaceName.toUpperCase(Locale.ROOT) : namespaceName);
@@ -491,15 +491,15 @@ class NameSimilarityJooqRepositoryTest extends AbstractPostgresContainerTest {
         scan.setStatus(ScanStatus.PASSED);
         em.persist(scan);
 
-        for (var i = 0; i < failures; i++) {
-            var failure = new ExtensionValidationFailure();
-            failure.setScan(scan);
-            failure.setCheckType(checkType);
-            failure.setRuleName("DISPLAY_NAME");
-            failure.setValidationFailureReason("flagged by the test");
-            failure.setEnforced(false);
-            failure.setDetectedAt(at);
-            em.persist(failure);
+        for (var i = 0; i < threats; i++) {
+            var threat = new ExtensionThreat();
+            threat.setScan(scan);
+            threat.setType(scannerType);
+            threat.setRuleName("DISPLAY_NAME");
+            threat.setReason("flagged by the test");
+            threat.setEnforced(false);
+            threat.setDetectedAt(at);
+            em.persist(threat);
         }
     }
 
@@ -624,7 +624,7 @@ class NameSimilarityJooqRepositoryTest extends AbstractPostgresContainerTest {
     }
 
     private record FlaggedFixture(
-            String checkType,
+            String scannerType,
             Extension reflagged,
             Extension tiedEarlier,
             Extension tiedLater,

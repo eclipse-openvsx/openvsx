@@ -37,7 +37,7 @@ import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.ExtensionNa
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.Match;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.Probe;
 import org.eclipse.openvsx.repositories.RepositoryService;
-import org.eclipse.openvsx.scanning.NameSimilarityCheckService;
+import org.eclipse.openvsx.scanning.NameSimilarityCheckScanner;
 import org.eclipse.openvsx.util.ErrorResultException;
 import org.eclipse.openvsx.util.LogService;
 
@@ -63,7 +63,7 @@ class NameSquattingServiceAllowTest {
     NameSimilarityAllowRepository allows;
 
     @Mock
-    NameSimilarityCheckService check;
+    NameSimilarityCheckScanner check;
 
     @Mock
     RepositoryService repositories;

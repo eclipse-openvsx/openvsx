@@ -880,7 +880,9 @@ Whether to generate a signature archive (sigzip) for published extensions. By de
 
 ## Name Similarity
 
-The `NAME_SIMILARITY` publish check flags a version whose extension name or display name matches or resembles another namespace's active extension, for an admin to review on the name squatting dashboard. It never blocks publication, whether it finds a match or fails, and like every publish check it runs only while `ovsx.scanning.enabled` is `true`.
+The `NAME_SIMILARITY` scanner flags a version whose extension name or display name matches or resembles another namespace's active extension, for an admin to review on the name squatting dashboard. It runs as a scanner job after publication, so its lookups never hold up the publish request, and like every scanner it runs only while `ovsx.scanning.enabled` is `true`. By default it only flags: its threats are not enforced, and a failed scan does not hold up activation.
+
+It supersedes the Levenshtein-based similarity publish check (`ovsx.scanning.similarity.*`, check type `NAME_SQUATTING`), which is deprecated and will be removed in a future release. That check stays off unless `ovsx.scanning.similarity.enabled` is set to `true`, and logs a warning on startup when it is.
 
 | Property      | `ovsx.scanning.name-similarity.enabled`
 |---------------|----------------------------------------
@@ -888,7 +890,23 @@ The `NAME_SIMILARITY` publish check flags a version whose extension name or disp
 | Default       | `true`
 | Compatibility | Since 1.5.0
 
-Whether the `NAME_SIMILARITY` check runs on publish. The dashboard works either way, but without the check it has no flagged versions to show beyond extensions sharing a display name.
+Whether the `NAME_SIMILARITY` scanner runs on publish. The dashboard works either way, but without the scanner it has no flagged versions to show beyond extensions sharing a display name.
+
+| Property      | `ovsx.scanning.name-similarity.enforced`
+|---------------|-----------------------------------------
+| Type          | boolean
+| Default       | `false`
+| Compatibility | Since 1.5.0
+
+Whether a match quarantines the version for an admin to review, instead of only flagging it.
+
+| Property      | `ovsx.scanning.name-similarity.required`
+|---------------|-----------------------------------------
+| Type          | boolean
+| Default       | `false`
+| Compatibility | Since 1.5.0
+
+Whether a failed scan, such as one whose lookup ran out of `statement-timeout`, holds up activation of the version.
 
 | Property      | `ovsx.scanning.name-similarity.name-threshold`
 |---------------|-----------------------------------------------
@@ -928,7 +946,7 @@ Most matches looked up per field and name, which bounds the work a very generic 
 | Default       | `10s`
 | Compatibility | Since 1.5.0
 
-How long one lookup may run before the database cancels it, for the publish check and the dashboard alike. A cancelled check fails without blocking publication; a cancelled dashboard lookup answers 503 and suggests raising this value. A dashboard page stops looking up new candidates once half this time has passed and stops regrouping the look-alikes it found once all of it has passed; lookups already running can still finish, so a page can take somewhat longer than this. The next page continues where it stopped. Must be positive.
+How long one lookup may run before the database cancels it, for the scanner and the dashboard alike. A cancelled lookup fails the scan, which holds up activation only when `required` is set; a cancelled dashboard lookup answers 503 and suggests raising this value. A dashboard page stops looking up new candidates once half this time has passed and stops regrouping the look-alikes it found once all of it has passed; lookups already running can still finish, so a page can take somewhat longer than this. The next page continues where it stopped. Must be positive.
 
 ## OAuth2
 

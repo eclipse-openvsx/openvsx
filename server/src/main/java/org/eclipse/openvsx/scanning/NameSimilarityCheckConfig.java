@@ -19,12 +19,13 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Configuration of the NAME_SIMILARITY publish check, which flags a version whose extension name or
- * display name matches or resembles another namespace's active extension, and of the name squatting
- * admin dashboard that looks those flags up again.
+ * Configuration of the NAME_SIMILARITY scanner, which flags a version whose extension name or display
+ * name matches or resembles another namespace's active extension, and of the name squatting admin
+ * dashboard that looks those flags up again.
  * <p>
- * The check never blocks publication, whether it finds a match or fails: it only flags the version for
- * an admin to review. Like every publish check it runs only while {@code ovsx.scanning.enabled} is set.
+ * By default the scanner only flags the version for an admin to review: its threats are not enforced, and
+ * a failed scan does not hold up activation. Like every scanner it runs only while
+ * {@code ovsx.scanning.enabled} is set.
  * <p>
  * Configuration example:
  * <pre>
@@ -32,6 +33,8 @@ import org.springframework.context.annotation.Configuration;
  *   scanning:
  *     name-similarity:
  *       enabled: true               # default: true
+ *       enforced: false             # quarantine a version with a match, default: false
+ *       required: false             # a failed scan holds up activation, default: false
  *       name-threshold: 0.7         # trigram similarity of extension names, default: 0.7
  *       display-name-threshold: 0.7 # trigram similarity of display names, default: 0.7
  *       min-fuzzy-length: 4         # shorter names only match exactly, default: 4
@@ -48,6 +51,25 @@ public class NameSimilarityCheckConfig {
      */
     @Value("${ovsx.scanning.name-similarity.enabled:true}")
     private boolean enabled;
+
+    /**
+     * Whether a match quarantines the version instead of only flagging it.
+     * <p>
+     * Property: {@code ovsx.scanning.name-similarity.enforced}
+     * Default: {@code false}
+     */
+    @Value("${ovsx.scanning.name-similarity.enforced:false}")
+    private boolean enforced;
+
+    /**
+     * Whether a scan that fails, such as one whose lookup ran out of its statement timeout, holds up
+     * activation of the version.
+     * <p>
+     * Property: {@code ovsx.scanning.name-similarity.required}
+     * Default: {@code false}
+     */
+    @Value("${ovsx.scanning.name-similarity.required:false}")
+    private boolean required;
 
     /**
      * Lowest trigram similarity, above 0 and at most 1, at which two extension names count as a match.
@@ -87,8 +109,8 @@ public class NameSimilarityCheckConfig {
     private int maxMatches;
 
     /**
-     * How long one lookup may run before the database cancels it. A cancelled lookup fails the check,
-     * which does not block publication, or the dashboard page that asked for it.
+     * How long one lookup may run before the database cancels it. A cancelled lookup fails the scan, or
+     * the dashboard page that asked for it.
      * <p>
      * Property: {@code ovsx.scanning.name-similarity.statement-timeout}
      * Default: {@code 10s}
@@ -123,6 +145,14 @@ public class NameSimilarityCheckConfig {
 
     public boolean isEnabled() {
         return enabled;
+    }
+
+    public boolean isEnforced() {
+        return enforced;
+    }
+
+    public boolean isRequired() {
+        return required;
     }
 
     public float getNameThreshold() {

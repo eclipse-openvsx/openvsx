@@ -68,7 +68,7 @@ public class NameSquattingAPI {
     @CrossOrigin
     @Operation(
         summary = "List look-alikes, grouped under the extension each resembles that was published first",
-        description = "Looks up again the extensions the NAME_SIMILARITY publish check flagged, the most recently "
+        description = "Looks up again the extensions the NAME_SIMILARITY scanner flagged, the most recently "
                 + "flagged first, then those sharing a display name with another namespace's extension. Allowed "
                 + "pairs and pairs within one namespace are left out."
     )

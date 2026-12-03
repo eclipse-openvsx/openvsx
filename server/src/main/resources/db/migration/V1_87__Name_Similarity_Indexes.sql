@@ -14,6 +14,6 @@ CREATE INDEX IF NOT EXISTS extension_name_trgm_idx
     USING gin (lower(name) gin_trgm_ops)
     WHERE active;
 
--- scan_id makes the walk over a check type's failures index-only and orders ties to resume from.
-CREATE INDEX IF NOT EXISTS extension_validation_failure_type_detected_idx
-    ON public.extension_validation_failure (validation_type, detected_at DESC, scan_id DESC);
+-- scan_id makes the walk over a scanner type's threats index-only and orders ties to resume from.
+CREATE INDEX IF NOT EXISTS extension_threat_type_detected_idx
+    ON public.extension_threat (scanner_type, detected_at DESC, scan_id DESC);

@@ -32,7 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.eclipse.openvsx.AbstractPostgresContainerTest;
 import org.eclipse.openvsx.entities.Extension;
 import org.eclipse.openvsx.entities.ExtensionScan;
-import org.eclipse.openvsx.entities.ExtensionValidationFailure;
+import org.eclipse.openvsx.entities.ExtensionThreat;
 import org.eclipse.openvsx.entities.ExtensionVersion;
 import org.eclipse.openvsx.entities.NameSimilarityAllow;
 import org.eclipse.openvsx.entities.NameSimilarityField;
@@ -42,7 +42,7 @@ import org.eclipse.openvsx.entities.UserData;
 import org.eclipse.openvsx.json.NameSquattingJson;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository;
 import org.eclipse.openvsx.scanning.NameSimilarityCheckConfig;
-import org.eclipse.openvsx.scanning.NameSimilarityCheckService;
+import org.eclipse.openvsx.scanning.NameSimilarityCheckScanner;
 import org.eclipse.openvsx.util.ErrorResultException;
 import org.eclipse.openvsx.util.TargetPlatform;
 
@@ -349,7 +349,7 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
         flag(flagged, LATE.plusDays(1));
         em.flush();
 
-        var candidates = similarity.findCandidates(NameSimilarityCheckService.CHECK_TYPE, null, null, 100_000, TIMEOUT);
+        var candidates = similarity.findCandidates(NameSimilarityCheckScanner.TYPE, null, null, 100_000, TIMEOUT);
 
         var ids = candidates.stream().map(NameSimilarityJooqRepository.Candidate::extensionId).toList();
         assertThat(ids).contains(original.getId(), grandfathered.getId(), flagged.getId());
@@ -417,7 +417,7 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
             @Nullable Long afterId,
             int limit
     ) {
-        return similarity.findCandidates(NameSimilarityCheckService.CHECK_TYPE, before, afterId, limit, TIMEOUT);
+        return similarity.findCandidates(NameSimilarityCheckScanner.TYPE, before, afterId, limit, TIMEOUT);
     }
 
     /** The cursor a page would have ended on just before the extension among the candidates. */
@@ -481,7 +481,7 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
                 reason);
     }
 
-    /** Records a NAME_SIMILARITY flag on a scan of the extension, as the publish check would. */
+    /** Records a NAME_SIMILARITY flag on a scan of the extension, as the scanner would. */
     private void flag(Extension extension, LocalDateTime detectedAt) {
         var scan = new ExtensionScan();
         scan.setNamespaceName(extension.getNamespace().getName());
@@ -494,14 +494,14 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
         scan.setStatus(ScanStatus.PASSED);
         em.persist(scan);
 
-        var failure = new ExtensionValidationFailure();
-        failure.setScan(scan);
-        failure.setCheckType(NameSimilarityCheckService.CHECK_TYPE);
-        failure.setRuleName("DISPLAY_NAME");
-        failure.setValidationFailureReason("flagged by the test");
-        failure.setEnforced(false);
-        failure.setDetectedAt(detectedAt);
-        em.persist(failure);
+        var threat = new ExtensionThreat();
+        threat.setScan(scan);
+        threat.setType(NameSimilarityCheckScanner.TYPE);
+        threat.setRuleName("DISPLAY_NAME");
+        threat.setReason("flagged by the test");
+        threat.setEnforced(false);
+        threat.setDetectedAt(detectedAt);
+        em.persist(threat);
     }
 
     /** An extension in a namespace of its own, so every pair a test makes spans two namespaces. */

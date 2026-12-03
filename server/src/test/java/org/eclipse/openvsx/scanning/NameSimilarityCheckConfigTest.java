@@ -35,6 +35,8 @@ class NameSimilarityCheckConfigTest {
         runner.run(context -> {
             var config = context.getBean(NameSimilarityCheckConfig.class);
             assertThat(config.isEnabled()).isTrue();
+            assertThat(config.isEnforced()).isFalse();
+            assertThat(config.isRequired()).isFalse();
             assertThat(config.getNameThreshold()).isEqualTo(0.7f);
             assertThat(config.getDisplayNameThreshold()).isEqualTo(0.7f);
             assertThat(config.getMinFuzzyLength()).isEqualTo(4);
@@ -47,6 +49,8 @@ class NameSimilarityCheckConfigTest {
     void bindsTheProperties() {
         runner.withPropertyValues(
                 "ovsx.scanning.name-similarity.enabled=false",
+                "ovsx.scanning.name-similarity.enforced=true",
+                "ovsx.scanning.name-similarity.required=true",
                 "ovsx.scanning.name-similarity.name-threshold=0.8",
                 "ovsx.scanning.name-similarity.display-name-threshold=1",
                 "ovsx.scanning.name-similarity.min-fuzzy-length=3",
@@ -55,6 +59,8 @@ class NameSimilarityCheckConfigTest {
                 .run(context -> {
                     var config = context.getBean(NameSimilarityCheckConfig.class);
                     assertThat(config.isEnabled()).isFalse();
+                    assertThat(config.isEnforced()).isTrue();
+                    assertThat(config.isRequired()).isTrue();
                     assertThat(config.getNameThreshold()).isEqualTo(0.8f);
                     assertThat(config.getDisplayNameThreshold()).isEqualTo(1f);
                     assertThat(config.getMinFuzzyLength()).isEqualTo(3);

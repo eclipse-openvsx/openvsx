@@ -39,14 +39,14 @@ import org.eclipse.openvsx.entities.NameSimilarityField;
 
 import static org.eclipse.openvsx.jooq.Tables.EXTENSION;
 import static org.eclipse.openvsx.jooq.Tables.EXTENSION_SCAN;
-import static org.eclipse.openvsx.jooq.Tables.EXTENSION_VALIDATION_FAILURE;
+import static org.eclipse.openvsx.jooq.Tables.EXTENSION_THREAT;
 import static org.eclipse.openvsx.jooq.Tables.EXTENSION_VERSION;
 import static org.eclipse.openvsx.jooq.Tables.NAMESPACE;
 import static org.eclipse.openvsx.jooq.Tables.NAME_SIMILARITY_ALLOW;
 
 /**
  * Trigram lookups of the active extensions whose name or display name matches or resembles a given
- * one, for the NAME_SIMILARITY publish check and the name squatting admin dashboard.
+ * one, for the NAME_SIMILARITY scanner and the name squatting admin dashboard.
  * <p>
  * Results come back in no particular order: ordering by similarity in SQL makes the planner give up
  * the trigram indexes, so callers sort what they get. Each lookup sets a statement timeout local to its
@@ -65,7 +65,7 @@ public class NameSimilarityJooqRepository {
     /** {@link #DISPLAY_NAME_TRIM_CHARS} as the Unicode escape string literal V1_87 spells out. */
     static final String DISPLAY_NAME_TRIM_LITERAL = toUnicodeEscapeLiteral(DISPLAY_NAME_TRIM_CHARS);
 
-    /** The first step of the walk over flagged extensions reads this many failures, each later one twice as many. */
+    /** The first step of the walk over flagged extensions reads this many threats, each later one twice as many. */
     static final int WALK_FIRST_CHUNK = 1024;
 
     /** Steps the walk takes before it gives up and looks every flagged extension up in one go. */
@@ -239,7 +239,7 @@ public class NameSimilarityJooqRepository {
     }
 
     /**
-     * The active extensions a publish check of type {@code checkType} flagged, most recently flagged
+     * The active extensions the scanner of type {@code scannerType} flagged, most recently flagged
      * first, followed by the others whose display name another namespace's active extension shares, by
      * id. Flagged extensions flagged at the same instant follow the scan that flagged them last, newest
      * first.
@@ -254,18 +254,18 @@ public class NameSimilarityJooqRepository {
      */
     @Transactional
     public List<Candidate> findCandidates(
-            String checkType,
+            String scannerType,
             @Nullable Flagged before,
             @Nullable Long afterId,
             int limit,
             Duration statementTimeout
     ) {
-        return findCandidates(checkType, before, afterId, limit, statementTimeout, WALK_FIRST_CHUNK, WALK_MAX_STEPS);
+        return findCandidates(scannerType, before, afterId, limit, statementTimeout, WALK_FIRST_CHUNK, WALK_MAX_STEPS);
     }
 
     @Transactional
     List<Candidate> findCandidates(
-            String checkType,
+            String scannerType,
             @Nullable Flagged before,
             @Nullable Long afterId,
             int limit,
@@ -277,9 +277,9 @@ public class NameSimilarityJooqRepository {
         // Past the flagged extensions, every one of them is needed, as the shared ones exclude them.
         var needed = afterId != null ? Integer.MAX_VALUE : limit;
         setLocal(dsl, statementTimeout, null);
-        var flagged = walkFlagged(checkType, before, needed, firstChunk, maxSteps);
+        var flagged = walkFlagged(scannerType, before, needed, firstChunk, maxSteps);
         if (flagged == null) {
-            flagged = allFlaggedQuery(dsl, checkType).fetch(this::toCandidate);
+            flagged = allFlaggedQuery(dsl, scannerType).fetch(this::toCandidate);
         }
         var remaining = flagged.stream().filter(candidate -> candidate.isBefore(before)).toList();
         if (afterId == null && remaining.size() >= needed) {
@@ -296,15 +296,15 @@ public class NameSimilarityJooqRepository {
     }
 
     /**
-     * Walk the check type's failures newest first, a growing chunk at a time, until {@code needed}
-     * flagged extensions last flagged before {@code before} are found or the failures run out, in which
+     * Walk the scanner type's threats newest first, a growing chunk at a time, until {@code needed}
+     * flagged extensions last flagged before {@code before} are found or the threats run out, in which
      * case the list holds all of them. It also holds those last flagged since {@code before}, which the
      * shared ones must exclude too.
      *
      * @return {@code null} when {@code maxSteps} chunks were not enough
      */
     private @Nullable List<Candidate> walkFlagged(
-            String checkType,
+            String scannerType,
             @Nullable Flagged before,
             int needed,
             int firstChunk,
@@ -316,7 +316,7 @@ public class NameSimilarityJooqRepository {
         var chunk = firstChunk;
         var found = 0;
         for (var step = 0; step < maxSteps; step++) {
-            var scans = flaggedStepQuery(dsl, checkType, beforeAt, beforeScanId, chunk).fetch();
+            var scans = flaggedStepQuery(dsl, scannerType, beforeAt, beforeScanId, chunk).fetch();
             if (scans.isEmpty()) {
                 return List.copyOf(flagged.values());
             }
@@ -341,37 +341,37 @@ public class NameSimilarityJooqRepository {
     }
 
     /**
-     * The scans behind the next {@code chunk} failures of the check type older than the given position,
+     * The scans behind the next {@code chunk} threats of the scanner type older than the given position,
      * newest first, each with the active extension it was for, or {@code null} when there is none: every
      * scan comes back, as the last one is where the next step resumes.
      * <p>
-     * The chunk is read off extension_validation_failure_type_detected_idx (V1_87) and deduped by scan
-     * before the joins, as one scan records a failure per extension it matched.
+     * The chunk is read off extension_threat_type_detected_idx (V1_87) and deduped by scan before the
+     * joins, as one scan records a threat per extension it matched.
      */
     static ResultQuery<? extends Record> flaggedStepQuery(
             DSLContext tx,
-            String checkType,
+            String scannerType,
             @Nullable LocalDateTime beforeAt,
             @Nullable Long beforeScanId,
             int chunk
     ) {
-        var failure = EXTENSION_VALIDATION_FAILURE;
+        var threat = EXTENSION_THREAT;
         var resume = beforeAt == null || beforeScanId == null
                 ? DSL.noCondition()
-                : DSL.row(failure.DETECTED_AT, failure.SCAN_ID).lt(beforeAt, beforeScanId);
-        var failures = DSL.name("failures").fields("detected_at", "scan_id").asMaterialized(
-                DSL.select(failure.DETECTED_AT, failure.SCAN_ID)
-                        .from(failure)
-                        .where(failure.VALIDATION_TYPE.eq(checkType))
+                : DSL.row(threat.DETECTED_AT, threat.SCAN_ID).lt(beforeAt, beforeScanId);
+        var threats = DSL.name("threats").fields("detected_at", "scan_id").asMaterialized(
+                DSL.select(threat.DETECTED_AT, threat.SCAN_ID)
+                        .from(threat)
+                        .where(threat.SCANNER_TYPE.eq(scannerType))
                         .and(resume)
-                        .orderBy(failure.DETECTED_AT.desc(), failure.SCAN_ID.desc())
+                        .orderBy(threat.DETECTED_AT.desc(), threat.SCAN_ID.desc())
                         .limit(chunk));
         var scans = DSL.name("scans").fields("detected_at", "scan_id").as(
-                DSL.selectDistinct(failures.field("detected_at"), failures.field("scan_id")).from(failures));
+                DSL.selectDistinct(threats.field("detected_at"), threats.field("scan_id")).from(threats));
         var detectedAt = scans.field("detected_at", LocalDateTime.class);
         var scanId = scans.field("scan_id", Long.class);
 
-        return tx.with(failures)
+        return tx.with(threats)
                 .with(scans)
                 .select(detectedAt, scanId, EXTENSION.ID)
                 .from(scans)
@@ -382,15 +382,15 @@ public class NameSimilarityJooqRepository {
     }
 
     /**
-     * Every active extension the check type flagged, in the order {@link #walkFlagged} finds them: by the
+     * Every active extension the scanner type flagged, in the order {@link #walkFlagged} finds them: by the
      * scan that flagged each last, newest first.
      */
-    static ResultQuery<? extends Record> allFlaggedQuery(DSLContext tx, String checkType) {
-        var failure = EXTENSION_VALIDATION_FAILURE;
+    static ResultQuery<? extends Record> allFlaggedQuery(DSLContext tx, String scannerType) {
+        var threat = EXTENSION_THREAT;
         var scans = DSL.name("scans").fields("detected_at", "scan_id").as(
-                DSL.selectDistinct(failure.DETECTED_AT, failure.SCAN_ID)
-                        .from(failure)
-                        .where(failure.VALIDATION_TYPE.eq(checkType)));
+                DSL.selectDistinct(threat.DETECTED_AT, threat.SCAN_ID)
+                        .from(threat)
+                        .where(threat.SCANNER_TYPE.eq(scannerType)));
         var detectedAt = scans.field("detected_at", LocalDateTime.class);
         var scanId = scans.field("scan_id", Long.class);
 
@@ -779,7 +779,7 @@ public class NameSimilarityJooqRepository {
         }
     }
 
-    /** The failure that last flagged an extension: when, and in which scan. */
+    /** The threat that last flagged an extension: when, and in which scan. */
     public record Flagged(LocalDateTime at, long scanId) {}
 
     /**

@@ -48,7 +48,7 @@ import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.ExtensionNa
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.Flagged;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.Match;
 import org.eclipse.openvsx.repositories.RepositoryService;
-import org.eclipse.openvsx.scanning.NameSimilarityCheckService;
+import org.eclipse.openvsx.scanning.NameSimilarityCheckScanner;
 import org.eclipse.openvsx.util.ErrorResultException;
 import org.eclipse.openvsx.util.LogService;
 import org.eclipse.openvsx.util.TimeUtil;
@@ -79,7 +79,7 @@ public class NameSquattingService {
 
     private final NameSimilarityJooqRepository similarity;
     private final NameSimilarityAllowRepository allows;
-    private final NameSimilarityCheckService check;
+    private final NameSimilarityCheckScanner check;
     private final RepositoryService repositories;
     private final LogService logs;
     private final EntityManager entityManager;
@@ -87,7 +87,7 @@ public class NameSquattingService {
     public NameSquattingService(
             NameSimilarityJooqRepository similarity,
             NameSimilarityAllowRepository allows,
-            NameSimilarityCheckService check,
+            NameSimilarityCheckScanner check,
             RepositoryService repositories,
             LogService logs,
             EntityManager entityManager
@@ -178,13 +178,13 @@ public class NameSquattingService {
                 break;
             }
             var candidates = similarity.findCandidates(
-                    NameSimilarityCheckService.CHECK_TYPE,
+                    NameSimilarityCheckScanner.TYPE,
                     before,
                     afterId,
                     size,
                     check.getStatementTimeout());
             var lookedUp = collectPairs(candidates, pairs, probed, deadline);
-            // Flagged candidates come first, keyed by the failure that flagged them last; the others by id.
+            // Flagged candidates come first, keyed by the threat that flagged them last; the others by id.
             for (var candidate : candidates.subList(0, lookedUp)) {
                 if (candidate.position() != null) {
                     before = candidate.position();
@@ -211,7 +211,7 @@ public class NameSquattingService {
                                         .sorted(
                                                 Comparator.comparing(
                                                         Pair::closest,
-                                                        NameSimilarityCheckService.CLOSEST_FIRST))
+                                                        NameSimilarityCheckScanner.CLOSEST_FIRST))
                                         .map(pair -> toJson(pair, lookalikes.get(pair.lookalikeId())))
                                         .toList()))
                 .toList();
@@ -393,7 +393,7 @@ public class NameSquattingService {
         }
         var probe = check.probe(probed.namespaceName(), probed.name(), probed.displayNames())
                 .onlyExtensions(List.of(otherId));
-        return check.findMatches(probe).stream().min(NameSimilarityCheckService.CLOSEST_FIRST).orElse(null);
+        return check.findMatches(probe).stream().min(NameSimilarityCheckScanner.CLOSEST_FIRST).orElse(null);
     }
 
     /** Remove an allow, so the pair is reported again while the two still resemble each other. */
@@ -551,7 +551,7 @@ public class NameSquattingService {
     ) {
         static Pair of(Found found, ExtensionNames other) {
             var candidateFirst = PUBLISHED_FIRST.compare(found.candidateNames(), other) < 0;
-            var sorted = found.matches().stream().sorted(NameSimilarityCheckService.CLOSEST_FIRST).toList();
+            var sorted = found.matches().stream().sorted(NameSimilarityCheckScanner.CLOSEST_FIRST).toList();
             // Matches are looked up from the candidate's side: value is the other extension's.
             var matches = sorted.stream()
                     .map(
