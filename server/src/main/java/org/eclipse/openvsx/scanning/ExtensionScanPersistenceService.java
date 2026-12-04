@@ -209,10 +209,12 @@ public class ExtensionScanPersistenceService {
             return false;
         }
 
-        // Drop the stale check result so the retry's outcome is the only record the UI shows
+        // Drop the stale check result and threats so the retry's outcome is the only record the UI shows
+        // and the completion check judges; threats go after saving the scan, which cascades to them
         scanCheckResultRepository.deleteByScannerJobId(job.getId());
         scan.resetToScanning();
         repositories.saveExtensionScan(scan);
+        repositories.deleteExtensionThreatsOfJob(job.getId());
         return true;
     }
 
@@ -441,16 +443,6 @@ public class ExtensionScanPersistenceService {
     ) {}
 
     /**
-     * Mark a job COMPLETE and process its result in one transaction, so a failure while storing the
-     * threats or the check result also leaves the job non-terminal and the result can be fetched again.
-     *
-     * @param job the job as read before the scan; for a sync scanner its createdAt identifies the attempt
-     * @param externalJobId the submission the result belongs to, as captured before fetching it, or {@code null}
-     *        for a sync scanner, whose job must still be PROCESSING in the same attempt
-     * @return the processed result, or {@code null} if the job already reached a terminal status or no longer
-     *         belongs to that submission
-     */
-    /**
      * Fail a polled job reported failed by its scanner and record the ERROR result in one transaction, so an admin
      * retry cannot reset the job in between and receive the old attempt's result.
      *
@@ -487,6 +479,16 @@ public class ExtensionScanPersistenceService {
         return true;
     }
 
+    /**
+     * Mark a job COMPLETE and process its result in one transaction, so a failure while storing the
+     * threats or the check result also leaves the job non-terminal and the result can be fetched again.
+     *
+     * @param job the job as read before the scan; for a sync scanner its createdAt identifies the attempt
+     * @param externalJobId the submission the result belongs to, as captured before fetching it, or {@code null}
+     *        for a sync scanner, whose job must still be PROCESSING in the same attempt
+     * @return the processed result, or {@code null} if the job already reached a terminal status or no longer
+     *         belongs to that submission
+     */
     @Transactional(TxType.REQUIRES_NEW)
     public @Nullable CompletedScanResult completeScannerJob(
             @NonNull ScannerJob job,

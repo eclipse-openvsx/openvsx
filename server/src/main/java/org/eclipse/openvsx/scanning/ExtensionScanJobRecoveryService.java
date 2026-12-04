@@ -28,6 +28,8 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import org.eclipse.openvsx.ExtensionService;
 import org.eclipse.openvsx.entities.ExtensionScan;
@@ -210,17 +212,19 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
                     syncJobsDeferred++;
                     continue;
                 }
-                try {
-                    jobScheduler.enqueue(
-                            new ScannerInvocationRequest(
-                                    scannerType,
-                                    job.getExtensionVersionId(),
-                                    job.getScanId()));
-                    syncJobsRequeued++;
-                    logger.info("Re-enqueued QUEUED sync job {} (scanner: {})", job.getId(), scannerType);
-                } catch (Exception e) {
-                    logger.warn("Failed to re-enqueue sync job {}: {}", job.getId(), e.getMessage());
-                }
+                syncJobsRequeued++;
+                afterCommit(() -> {
+                    try {
+                        jobScheduler.enqueue(
+                                new ScannerInvocationRequest(
+                                        scannerType,
+                                        job.getExtensionVersionId(),
+                                        job.getScanId()));
+                        logger.info("Re-enqueued QUEUED sync job {} (scanner: {})", job.getId(), scannerType);
+                    } catch (Exception e) {
+                        logger.warn("Failed to re-enqueue sync job {}: {}", job.getId(), e.getMessage());
+                    }
+                });
             }
         }
 
@@ -239,6 +243,23 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
         if (syncJobsDeferred > 0) {
             logger.info("Deferred {} QUEUED sync jobs to watchdog (batch limit: {})", syncJobsDeferred, MAX_PER_CYCLE);
         }
+    }
+
+    /**
+     * Run an action once the current transaction commits, or right away outside one. Startup recovery runs in
+     * one transaction, and a job started by JobRunr must not read the status the recovery has not yet committed.
+     */
+    private void afterCommit(Runnable action) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            action.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                action.run();
+            }
+        });
     }
 
     /**

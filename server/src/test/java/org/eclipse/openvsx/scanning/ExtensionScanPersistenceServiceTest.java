@@ -39,6 +39,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -94,7 +95,9 @@ class ExtensionScanPersistenceServiceTest {
         assertThat(scan.getCompletedAt()).isNull();
         assertThat(scan.getErrorMessage()).isNull();
         verify(scanCheckResultRepository).deleteByScannerJobId(5L);
-        verify(repositories).saveExtensionScan(scan);
+        var order = inOrder(repositories);
+        order.verify(repositories).saveExtensionScan(scan);
+        order.verify(repositories).deleteExtensionThreatsOfJob(5L);
     }
 
     @Test
