@@ -170,6 +170,27 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     );
 
     /**
+     * Atomically fail a job the watchdog found timed out, while it is still in the status and timestamps it read.
+     * createdAt and updatedAt are the timeout baselines; a claim, submission or retry changes one of them.
+     * Returns 0 if the job is gone or moved on meanwhile.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.status = 'FAILED', j.errorMessage = :errorMessage, j.pollLeaseUntil = null, "
+                + "j.updatedAt = :now WHERE j.id = :id AND j.status IN :from "
+                + "AND j.createdAt = :createdAt AND j.updatedAt = :updatedAt"
+    )
+    int markTimedOut(
+            @Param("id") long id,
+            @Param("from") Collection<ScannerJob.JobStatus> from,
+            @Param("createdAt") LocalDateTime createdAt,
+            @Param("updatedAt") LocalDateTime updatedAt,
+            @Param("errorMessage") String errorMessage,
+            @Param("now") LocalDateTime now
+    );
+
+    /**
      * Atomically fail a polled job while it still belongs to the given submission.
      * Returns 0 if the job is gone, terminal, or was reset or resubmitted meanwhile.
      */

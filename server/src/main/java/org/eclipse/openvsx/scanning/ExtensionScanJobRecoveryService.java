@@ -586,7 +586,7 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
             processed++;
 
             if (expired) {
-                if (markFailed(job, "Stuck in QUEUED for over 1 hour")) {
+                if (markTimedOut(job, "Stuck in QUEUED for over 1 hour")) {
                     completionService.checkCompletionSafely(job.getScanId());
                 }
             } else {
@@ -634,7 +634,7 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
             long activeMinutes = Duration.between(baseline, now).toMinutes();
 
             if (activeMinutes >= timeoutMinutes) {
-                var marked = markFailed(
+                var marked = markTimedOut(
                         job,
                         String.format(
                                 "Timeout: exceeded %d min limit (active: %d min)",
@@ -676,7 +676,7 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
                 int maxWait = scanner.getMaxQueueWaitMinutes();
                 long waitMinutes = Duration.between(job.getCreatedAt(), now).toMinutes();
                 if (waitMinutes >= maxWait) {
-                    var marked = markFailed(
+                    var marked = markTimedOut(
                             job,
                             String.format(
                                     "Queued too long: waited %d min (limit: %d min)",
@@ -699,6 +699,22 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
         if (timedOut > 0) {
             logger.info("Timed out {} jobs", timedOut);
         }
+    }
+
+    // Fails a timed-out job only while it still has the status and timestamps the timeout was computed from,
+    // so a job claimed, submitted or retried meanwhile keeps its newer state.
+    private boolean markTimedOut(ScannerJob job, String errorMessage) {
+        var marked = scanJobRepository.markTimedOut(
+                job.getId(),
+                List.of(job.getStatus()),
+                job.getCreatedAt(),
+                job.getUpdatedAt(),
+                errorMessage,
+                TimeUtil.getCurrentUTC()) > 0;
+        if (!marked) {
+            logger.debug("Scan job {} changed meanwhile, not failing it: {}", job.getId(), errorMessage);
+        }
+        return marked;
     }
 
     // Fails the job only while it is still in the status read for this decision, so a job that completed,
