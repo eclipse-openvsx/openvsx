@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -91,7 +92,8 @@ public class TrustedPublishingService {
             AccessTokenService tokens,
             EntityManager entityManager
     ) {
-        this(config, repositories, tokens, entityManager, config.isEnabled() ? createProviders(config) : Map.of());
+        this(config, repositories, tokens, entityManager,
+                config.isEnabled() ? createProviders(config, null) : Map.of());
         if (config.isEnabled()) {
             warnAboutUnknownActiveProviders(config);
         }
@@ -110,27 +112,47 @@ public class TrustedPublishingService {
         this.tokens = requireNonNull(tokens);
         this.entityManager = requireNonNull(entityManager);
         this.providers = providers;
-        this.configuredProviders = config.isEnabled() ? providers : createProviders(config);
+        // display only, so a provider that cannot be built must not fail the startup of a disabled feature
+        this.configuredProviders = config.isEnabled()
+                ? providers
+                : createProviders(
+                        config,
+                        (providerId, exc) -> logger.warn(
+                                "Ignoring trusted publishing provider {}: {}",
+                                providerId,
+                                exc.getMessage()));
     }
 
     /**
      * GitHub is a single, hard-wired provider; every configured GitLab instance becomes one of its own.
+     *
+     * @param onInvalid given, skips a GitLab instance whose definition is invalid instead of throwing
      */
-    private static Map<String, TrustedPublishingProviderSupport> createProviders(TrustedPublishingConfig config) {
+    private static Map<String, TrustedPublishingProviderSupport> createProviders(
+            TrustedPublishingConfig config,
+            @Nullable BiConsumer<String, IllegalArgumentException> onInvalid
+    ) {
         // insertion-ordered, so the providers are always offered in the same order: GitHub first, then the
         // GitLab instances as configured. An unordered map would reshuffle the list on every restart.
         var providers = new LinkedHashMap<String, TrustedPublishingProviderSupport>();
         providers.put(GitHubTrustedPublishingProvider.PROVIDER_ID, new GitHubTrustedPublishingProvider(config));
-        config.getGitlab()
-                .forEach(
-                        (providerId, instance) -> providers.put(
+        config.getGitlab().forEach((providerId, instance) -> {
+            try {
+                providers.put(
+                        providerId,
+                        new GitLabTrustedPublishingProvider(
+                                config,
                                 providerId,
-                                new GitLabTrustedPublishingProvider(
-                                        config,
-                                        providerId,
-                                        instance.getName(),
-                                        instance.getUrl(),
-                                        instance.getIssuer())));
+                                instance.getName(),
+                                instance.getUrl(),
+                                instance.getIssuer()));
+            } catch (IllegalArgumentException exc) {
+                if (onInvalid == null) {
+                    throw exc;
+                }
+                onInvalid.accept(providerId, exc);
+            }
+        });
         return Collections.unmodifiableMap(providers);
     }
 

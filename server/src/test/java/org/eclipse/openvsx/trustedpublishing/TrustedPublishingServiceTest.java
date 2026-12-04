@@ -48,6 +48,7 @@ import org.eclipse.openvsx.util.ErrorResultException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -280,6 +281,29 @@ class TrustedPublishingServiceTest {
                     assertThat(provider.name()).isEqualTo("GitHub");
                     assertThat(provider.state()).isEqualTo(ProviderState.ACTIVE);
                 });
+    }
+
+    // While disabled the providers are built for display only, so a broken one must not fail startup.
+    @Test
+    void skipsAProviderThatCannotBeBuiltWhileDisabled() {
+        when(config.isEnabled()).thenReturn(false);
+        when(config.getAudience()).thenReturn("");
+        when(config.getTokenExpiration()).thenReturn(Duration.ofMinutes(5));
+        when(config.getActiveProviders()).thenReturn(List.of("github", "broken"));
+        var instances = new LinkedHashMap<String, GitLabInstance>();
+        instances.put("broken", new GitLabInstance("Broken", "gitlab.example.com"));
+        instances.put("gitlab", new GitLabInstance("GitLab", "https://gitlab.com"));
+        when(config.getGitlab()).thenReturn(instances);
+        when(repositories.countTrustedPublishersByProvider(any())).thenReturn(Map.of());
+
+        var service = new TrustedPublishingService(config, repositories, tokens, entityManager);
+
+        assertThat(service.getAdminOverview().providers())
+                .extracting(Provider::id, Provider::state)
+                .containsExactly(
+                        tuple("github", ProviderState.ACTIVE),
+                        tuple("gitlab", ProviderState.INACTIVE),
+                        tuple("broken", ProviderState.UNCONFIGURED));
     }
 
     private Extension extension(long id, String name) {
