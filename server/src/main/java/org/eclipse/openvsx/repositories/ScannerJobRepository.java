@@ -115,30 +115,38 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     );
 
     /**
-     * Atomically mark a sync job COMPLETE while it is still PROCESSING.
-     * Returns 0 if the job is gone or moved on meanwhile (e.g. failed by the timeout watchdog).
+     * Atomically mark a sync job COMPLETE while it is still PROCESSING in the attempt identified by createdAt,
+     * which an admin retry resets.
+     * Returns 0 if the job is gone or moved on meanwhile (e.g. failed by the timeout watchdog, or retried).
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'COMPLETE', j.errorMessage = null, j.pollLeaseUntil = null, "
-                + "j.updatedAt = :now WHERE j.id = :id AND j.status = 'PROCESSING' AND j.externalJobId IS NULL"
+                + "j.updatedAt = :now WHERE j.id = :id AND j.createdAt = :createdAt "
+                + "AND j.status = 'PROCESSING' AND j.externalJobId IS NULL"
     )
-    int markSyncComplete(@Param("id") long id, @Param("now") LocalDateTime now);
+    int markSyncComplete(
+            @Param("id") long id,
+            @Param("createdAt") LocalDateTime createdAt,
+            @Param("now") LocalDateTime now
+    );
 
     /**
-     * Atomically mark a job SUBMITTED to an external scanner while it is still PROCESSING and unsubmitted.
-     * Returns 0 if the job is gone, moved on, or was already submitted by another invocation.
+     * Atomically mark a job SUBMITTED to an external scanner while it is still PROCESSING and unsubmitted
+     * in the attempt identified by createdAt.
+     * Returns 0 if the job is gone, moved on, retried, or was already submitted by another invocation.
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'SUBMITTED', j.externalJobId = :externalJobId, "
                 + "j.fileHashesJson = :fileHashesJson, j.updatedAt = :now "
-                + "WHERE j.id = :id AND j.status = 'PROCESSING' AND j.externalJobId IS NULL"
+                + "WHERE j.id = :id AND j.createdAt = :createdAt AND j.status = 'PROCESSING' AND j.externalJobId IS NULL"
     )
     int markSubmitted(
             @Param("id") long id,
+            @Param("createdAt") LocalDateTime createdAt,
             @Param("externalJobId") String externalJobId,
             @Param("fileHashesJson") String fileHashesJson,
             @Param("now") LocalDateTime now
@@ -180,17 +188,20 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     );
 
     /**
-     * Atomically mark a job FAILED while it is still PROCESSING and not yet submitted to an external scanner.
-     * Returns 0 if the job is gone, moved on, or is being polled for a submission.
+     * Atomically mark a job FAILED while it is still PROCESSING and not yet submitted to an external scanner,
+     * in the attempt identified by createdAt.
+     * Returns 0 if the job is gone, moved on, retried, or is being polled for a submission.
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'FAILED', j.errorMessage = :errorMessage, j.pollLeaseUntil = null, "
-                + "j.updatedAt = :now WHERE j.id = :id AND j.status = 'PROCESSING' AND j.externalJobId IS NULL"
+                + "j.updatedAt = :now WHERE j.id = :id AND j.createdAt = :createdAt "
+                + "AND j.status = 'PROCESSING' AND j.externalJobId IS NULL"
     )
     int markFailedBeforeSubmission(
             @Param("id") long id,
+            @Param("createdAt") LocalDateTime createdAt,
             @Param("errorMessage") String errorMessage,
             @Param("now") LocalDateTime now
     );

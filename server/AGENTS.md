@@ -47,7 +47,8 @@ write `scan_job` concurrently. Change a job's status only through the
 conditional `@Modifying` updates in `ScannerJobRepository` (`claimForProcessing`,
 `markComplete`, `markFailed`, ...): each sets every field it changes in one
 statement and requires the status the caller acted on, plus the submission ID
-where a scanner response is involved. A result of 0 means the job moved on;
+where a scanner response is involved (for a sync scanner, the `createdAt` of the
+attempt, which an admin retry resets). A result of 0 means the job moved on;
 discard the work instead of retrying the write.
 
 Never `save()` a job loaded earlier to change it, not even right after a

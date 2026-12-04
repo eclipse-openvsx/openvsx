@@ -55,6 +55,7 @@ class ScannerInvocationHandlerTest {
         job.setScannerType("clamav");
         job.setExtensionVersionId(7);
         job.setStatus(ScannerJob.JobStatus.PROCESSING);
+        job.setCreatedAt(LocalDateTime.of(2026, 1, 1, 10, 0));
         job.setUpdatedAt(LocalDateTime.now());
         when(repo.findByScanIdAndScannerType("scan", "clamav")).thenReturn(Optional.of(job));
         when(repo.findById(1L)).thenReturn(Optional.of(job));
@@ -91,7 +92,7 @@ class ScannerInvocationHandlerTest {
 
     @Test
     void submission_marksTheJobSubmitted_andSchedulesTheFirstPoll() throws Exception {
-        when(repo.markSubmitted(eq(1L), eq("ext"), isNull(), any())).thenReturn(1);
+        when(repo.markSubmitted(eq(1L), eq(job.getCreatedAt()), eq("ext"), isNull(), any())).thenReturn(1);
 
         invoke(new Scanner.Invocation.Submitted(new Scanner.Submission("ext")));
 
@@ -101,7 +102,7 @@ class ScannerInvocationHandlerTest {
 
     @Test
     void submissionAfterTheJobLeftProcessing_isDiscarded() throws Exception {
-        when(repo.markSubmitted(anyLong(), any(), any(), any())).thenReturn(0);
+        when(repo.markSubmitted(anyLong(), any(), any(), any(), any())).thenReturn(0);
 
         invoke(new Scanner.Invocation.Submitted(new Scanner.Submission("ext")));
 
@@ -115,14 +116,18 @@ class ScannerInvocationHandlerTest {
 
         handler.run(new ScannerInvocationRequest("clamav", 7, "scan"));
 
-        verify(repo).markFailedBeforeSubmission(eq(1L), eq("Scanner invocation failed: boom"), any());
+        verify(repo).markFailedBeforeSubmission(
+                eq(1L),
+                eq(job.getCreatedAt()),
+                eq("Scanner invocation failed: boom"),
+                any());
         verify(repo, never()).save(any());
     }
 
     @Test
     void failedInvocationAfterTheJobMovedOn_skipsTheCompletionCheck() throws Exception {
         when(scanner.startScan(any())).thenThrow(new RuntimeException("boom"));
-        when(repo.markFailedBeforeSubmission(anyLong(), anyString(), any())).thenReturn(0);
+        when(repo.markFailedBeforeSubmission(anyLong(), any(), anyString(), any())).thenReturn(0);
 
         handler.run(new ScannerInvocationRequest("clamav", 7, "scan"));
 
@@ -136,6 +141,20 @@ class ScannerInvocationHandlerTest {
         handler.run(new ScannerInvocationRequest("clamav", 7, "scan"));
 
         verify(scanner, never()).startScan(any());
-        verify(repo, never()).markFailedBeforeSubmission(anyLong(), anyString(), any());
+        verify(repo, never()).markFailedBeforeSubmission(anyLong(), any(), anyString(), any());
+    }
+
+    @Test
+    void resultIsSavedForTheAttemptThatStartedTheScan() throws Exception {
+        var retried = new ScannerJob();
+        retried.setId(1);
+        retried.setScanId("scan");
+        retried.setStatus(ScannerJob.JobStatus.PROCESSING);
+        retried.setCreatedAt(job.getCreatedAt().plusMinutes(10));
+        when(repo.findById(1L)).thenReturn(Optional.of(retried));
+
+        invoke(new Scanner.Invocation.Submitted(new Scanner.Submission("ext")));
+
+        verify(repo).markSubmitted(eq(1L), eq(job.getCreatedAt()), eq("ext"), any(), any());
     }
 }

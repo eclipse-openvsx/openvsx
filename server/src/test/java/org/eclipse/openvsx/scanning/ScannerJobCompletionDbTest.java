@@ -33,6 +33,7 @@ import org.eclipse.openvsx.entities.ScanStatus;
 import org.eclipse.openvsx.entities.ScannerJob;
 import org.eclipse.openvsx.repositories.ScannerJobRepository;
 import org.eclipse.openvsx.search.SearchUtilService;
+import org.eclipse.openvsx.util.TimeUtil;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -174,8 +175,29 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
         var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
         assertEquals(1, failFrom(job, ScannerJob.JobStatus.PROCESSING));
 
-        assertEquals(0, jobs.markSubmitted(job.getId(), "ext-2", null, NOW));
+        assertEquals(0, jobs.markSubmitted(job.getId(), NOW, "ext-2", null, NOW));
         assertEquals("FAILED", statusOf(job));
+    }
+
+    @Test
+    void lateWritesOfAnEarlierAttempt_doNotTouchTheRetry() {
+        var earlier = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        assertEquals(1, failFrom(earlier, ScannerJob.JobStatus.PROCESSING));
+        // Real clock, so the retry's createdAt goes through the database's rounding
+        assertEquals(
+                1,
+                jobs.resetForRetry(earlier.getId(), List.of(ScannerJob.JobStatus.FAILED), TimeUtil.getCurrentUTC()));
+        assertEquals(1, jobs.claimForProcessing(earlier.getId(), NOW));
+        var retry = jobs.findById(earlier.getId()).orElseThrow();
+
+        assertNull(persistence.completeScannerJob(earlier, null, threatIn("extension/main.js"), true, NOW));
+        assertEquals(0, jobs.markSubmitted(earlier.getId(), earlier.getCreatedAt(), "ext-2", null, NOW));
+        assertEquals(0, jobs.markFailedBeforeSubmission(earlier.getId(), earlier.getCreatedAt(), "timeout", NOW));
+        assertEquals("PROCESSING", statusOf(earlier));
+        assertEquals(0, threatCount(earlier));
+
+        assertNotNull(persistence.completeScannerJob(retry, null, Scanner.Result.clean(), true, NOW));
+        assertEquals("COMPLETE", statusOf(earlier));
     }
 
     @Test
@@ -200,8 +222,8 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
     void duplicateInvocation_cannotTakeOverOrFailAPolledJob() {
         var job = persistJob(ScannerJob.JobStatus.PROCESSING);
 
-        assertEquals(0, jobs.markSubmitted(job.getId(), "ext-2", null, NOW));
-        assertEquals(0, jobs.markFailedBeforeSubmission(job.getId(), "boom", NOW));
+        assertEquals(0, jobs.markSubmitted(job.getId(), NOW, "ext-2", null, NOW));
+        assertEquals(0, jobs.markFailedBeforeSubmission(job.getId(), NOW, "boom", NOW));
         assertEquals("PROCESSING", statusOf(job));
         assertEquals(
                 EXTERNAL_ID,
