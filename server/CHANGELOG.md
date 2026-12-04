@@ -29,6 +29,7 @@ Releases up to and including v1.2.0 were backfilled from the GitHub release note
 - A malicious verdict from an enforcing scanner without individual findings is recorded as an enforced threat
 - An async scanner's job status is stored in the same transaction as its findings and check result
 - Scanner findings and summaries longer than their database columns are stored truncated instead of failing to save
+- A scanner result or submission arriving after the timeout watchdog failed its job no longer overwrites that verdict, and the watchdog no longer fails a job that completed or was claimed meanwhile ([#2301](https://github.com/eclipse-openvsx/openvsx/issues/2301))
 
 ### Dependencies
 

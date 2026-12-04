@@ -31,6 +31,7 @@ import org.eclipse.openvsx.AbstractPostgresContainerTest;
 import org.eclipse.openvsx.entities.ExtensionScan;
 import org.eclipse.openvsx.entities.ScanStatus;
 import org.eclipse.openvsx.entities.ScannerJob;
+import org.eclipse.openvsx.repositories.ScannerJobRepository;
 import org.eclipse.openvsx.search.SearchUtilService;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -43,6 +44,9 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
 
     @Autowired
     ExtensionScanPersistenceService persistence;
+
+    @Autowired
+    ScannerJobRepository jobs;
 
     @Autowired
     EntityManager em;
@@ -140,7 +144,71 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
         return Scanner.Result.withThreats(List.of(new Scanner.Threat("malware", "flagged", "HIGH", filePath)));
     }
 
+    // ---- sync scanners and the timeout watchdog ----
+
+    @Test
+    void syncResult_completesAProcessingJob_andStoresItsThreats() {
+        var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+
+        var processed = persistence.completeScannerJob(job, null, threatIn("extension/main.js"), true, NOW);
+
+        assertNotNull(processed);
+        assertEquals("COMPLETE", statusOf(job));
+        assertEquals(1, threatCount(job));
+    }
+
+    @Test
+    void lateSyncResult_afterTheWatchdogFailedTheJob_isDiscarded() {
+        var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        assertEquals(1, failFrom(job, ScannerJob.JobStatus.PROCESSING));
+
+        var processed = persistence.completeScannerJob(job, null, threatIn("extension/main.js"), true, NOW);
+
+        assertNull(processed);
+        assertEquals("FAILED", statusOf(job));
+        assertEquals(0, threatCount(job));
+    }
+
+    @Test
+    void lateSubmission_afterTheWatchdogFailedTheJob_isDiscarded() {
+        var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        assertEquals(1, failFrom(job, ScannerJob.JobStatus.PROCESSING));
+
+        assertEquals(0, jobs.markSubmitted(job.getId(), "ext-2", null, NOW));
+        assertEquals("FAILED", statusOf(job));
+    }
+
+    @Test
+    void watchdogWithAStaleRead_leavesACompletedJob() {
+        var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        assertNotNull(persistence.completeScannerJob(job, null, threatIn("extension/main.js"), true, NOW));
+
+        assertEquals(0, failFrom(job, ScannerJob.JobStatus.PROCESSING));
+        assertEquals("COMPLETE", statusOf(job));
+    }
+
+    @Test
+    void staleQueuedRead_doesNotFailAClaimedJob() {
+        var job = persistSyncJob(ScannerJob.JobStatus.QUEUED);
+        assertEquals(1, jobs.claimForProcessing(job.getId(), NOW));
+
+        assertEquals(0, failFrom(job, ScannerJob.JobStatus.QUEUED));
+        assertEquals("PROCESSING", statusOf(job));
+    }
+
+    private int failFrom(ScannerJob job, ScannerJob.JobStatus observed) {
+        return jobs.markFailed(job.getId(), List.of(observed), "Timeout", NOW);
+    }
+
+    private ScannerJob persistSyncJob(ScannerJob.JobStatus status) {
+        return persistJob(status, null);
+    }
+
     private ScannerJob persistJob(ScannerJob.JobStatus status) {
+        return persistJob(status, EXTERNAL_ID);
+    }
+
+    private ScannerJob persistJob(ScannerJob.JobStatus status, String externalJobId) {
         return new TransactionTemplate(txManager).execute(tx -> {
             var scan = new ExtensionScan();
             scan.setNamespaceName("completion-ns");
@@ -159,7 +227,7 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
             job.setScannerType("argus");
             job.setExtensionVersionId(1);
             job.setStatus(status);
-            job.setExternalJobId(EXTERNAL_ID);
+            job.setExternalJobId(externalJobId);
             job.setCreatedAt(NOW);
             job.setUpdatedAt(NOW);
             em.persist(job);

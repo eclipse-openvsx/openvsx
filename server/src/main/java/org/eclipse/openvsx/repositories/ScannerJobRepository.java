@@ -13,6 +13,7 @@
 package org.eclipse.openvsx.repositories;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -110,6 +111,53 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     int markComplete(
             @Param("id") long id,
             @Param("externalJobId") String externalJobId,
+            @Param("now") LocalDateTime now
+    );
+
+    /**
+     * Atomically mark a sync job COMPLETE while it is still PROCESSING.
+     * Returns 0 if the job is gone or moved on meanwhile (e.g. failed by the timeout watchdog).
+     */
+    @Modifying
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.status = 'COMPLETE', j.errorMessage = null, j.pollLeaseUntil = null, "
+                + "j.updatedAt = :now WHERE j.id = :id AND j.status = 'PROCESSING' AND j.externalJobId IS NULL"
+    )
+    int markSyncComplete(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    /**
+     * Atomically mark a job SUBMITTED to an external scanner while it is still PROCESSING.
+     * Returns 0 if the job is gone or moved on meanwhile.
+     */
+    @Modifying
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.status = 'SUBMITTED', j.externalJobId = :externalJobId, "
+                + "j.fileHashesJson = :fileHashesJson, j.updatedAt = :now "
+                + "WHERE j.id = :id AND j.status = 'PROCESSING'"
+    )
+    int markSubmitted(
+            @Param("id") long id,
+            @Param("externalJobId") String externalJobId,
+            @Param("fileHashesJson") String fileHashesJson,
+            @Param("now") LocalDateTime now
+    );
+
+    /**
+     * Atomically mark a job FAILED while it is still in one of the statuses the caller observed.
+     * Returns 0 if the job is gone or moved on meanwhile.
+     */
+    @Modifying
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.status = 'FAILED', j.errorMessage = :errorMessage, j.pollLeaseUntil = null, "
+                + "j.updatedAt = :now WHERE j.id = :id AND j.status IN :from"
+    )
+    int markFailed(
+            @Param("id") long id,
+            @Param("from") Collection<ScannerJob.JobStatus> from,
+            @Param("errorMessage") String errorMessage,
             @Param("now") LocalDateTime now
     );
 
