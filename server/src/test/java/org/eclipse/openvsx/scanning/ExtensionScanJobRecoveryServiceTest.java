@@ -12,6 +12,7 @@
  *****************************************************************************/
 package org.eclipse.openvsx.scanning;
 
+import java.util.List;
 import javax.sql.DataSource;
 
 import org.jobrunr.scheduling.JobRequestScheduler;
@@ -33,11 +34,16 @@ import org.springframework.data.util.Streamable;
 
 import org.eclipse.openvsx.AbstractPostgresContainerTest;
 import org.eclipse.openvsx.ExtensionService;
+import org.eclipse.openvsx.entities.ScannerJob;
 import org.eclipse.openvsx.publish.PublishExtensionVersionService;
 import org.eclipse.openvsx.repositories.RepositoryService;
 import org.eclipse.openvsx.repositories.ScannerJobRepository;
+import org.eclipse.openvsx.util.TimeUtil;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -175,5 +181,50 @@ class ExtensionScanJobRecoveryServiceTest extends AbstractPostgresContainerTest 
         service.recoverOnStartup();
 
         verify(service, never()).tryAcquireRecoveryLock();
+    }
+
+    private ScannerJob timedOutJob() {
+        var job = new ScannerJob();
+        job.setId(1);
+        job.setScanId("scan");
+        job.setScannerType("clamav");
+        job.setStatus(ScannerJob.JobStatus.PROCESSING);
+        job.setCreatedAt(TimeUtil.getCurrentUTC().minusHours(3));
+        job.setUpdatedAt(TimeUtil.getCurrentUTC().minusHours(2));
+        var scanner = Mockito.mock(Scanner.class);
+        when(scanner.getTimeoutMinutes()).thenReturn(30);
+        when(scannerRegistry.getScanner("clamav")).thenReturn(scanner);
+        when(scanJobRepository.findByStatusIn(any())).thenReturn(List.of(job));
+        return job;
+    }
+
+    @Test
+    void timeoutWatchdog_failsAJobOnlyFromTheStatusAndTimestampsItRead() throws Exception {
+        var job = timedOutJob();
+        when(
+                scanJobRepository.markTimedOut(
+                        eq(1L),
+                        eq(List.of(ScannerJob.JobStatus.PROCESSING)),
+                        eq(job.getCreatedAt()),
+                        eq(job.getUpdatedAt()),
+                        anyString(),
+                        any()))
+                .thenReturn(1);
+
+        newService(dsl).run(null);
+
+        verify(completionService).checkCompletionSafely("scan");
+        verify(scanJobRepository, never()).save(any());
+    }
+
+    @Test
+    void timeoutWatchdog_leavesAJobThatMovedOnMeanwhile() throws Exception {
+        timedOutJob();
+        when(scanJobRepository.markTimedOut(eq(1L), any(), any(), any(), anyString(), any())).thenReturn(0);
+
+        newService(dsl).run(null);
+
+        verify(completionService, never()).checkCompletionSafely(anyString());
+        verify(scanJobRepository, never()).save(any());
     }
 }

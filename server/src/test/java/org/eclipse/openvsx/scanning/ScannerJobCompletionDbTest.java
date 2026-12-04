@@ -31,6 +31,7 @@ import org.eclipse.openvsx.AbstractPostgresContainerTest;
 import org.eclipse.openvsx.entities.ExtensionScan;
 import org.eclipse.openvsx.entities.ScanStatus;
 import org.eclipse.openvsx.entities.ScannerJob;
+import org.eclipse.openvsx.repositories.ScannerJobRepository;
 import org.eclipse.openvsx.search.SearchUtilService;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -43,6 +44,9 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
 
     @Autowired
     ExtensionScanPersistenceService persistence;
+
+    @Autowired
+    ScannerJobRepository jobs;
 
     @Autowired
     EntityManager em;
@@ -140,7 +144,137 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
         return Scanner.Result.withThreats(List.of(new Scanner.Threat("malware", "flagged", "HIGH", filePath)));
     }
 
+    // ---- sync scanners and the timeout watchdog ----
+
+    @Test
+    void syncResult_completesAProcessingJob_andStoresItsThreats() {
+        var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+
+        var processed = persistence.completeScannerJob(job, null, threatIn("extension/main.js"), true, NOW);
+
+        assertNotNull(processed);
+        assertEquals("COMPLETE", statusOf(job));
+        assertEquals(1, threatCount(job));
+    }
+
+    @Test
+    void lateSyncResult_afterTheWatchdogFailedTheJob_isDiscarded() {
+        var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        assertEquals(1, failFrom(job, ScannerJob.JobStatus.PROCESSING));
+
+        var processed = persistence.completeScannerJob(job, null, threatIn("extension/main.js"), true, NOW);
+
+        assertNull(processed);
+        assertEquals("FAILED", statusOf(job));
+        assertEquals(0, threatCount(job));
+    }
+
+    @Test
+    void lateSubmission_afterTheWatchdogFailedTheJob_isDiscarded() {
+        var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        assertEquals(1, failFrom(job, ScannerJob.JobStatus.PROCESSING));
+
+        assertEquals(0, jobs.markSubmitted(job.getId(), "ext-2", null, NOW));
+        assertEquals("FAILED", statusOf(job));
+    }
+
+    @Test
+    void watchdogWithAStaleRead_leavesACompletedJob() {
+        var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        assertNotNull(persistence.completeScannerJob(job, null, threatIn("extension/main.js"), true, NOW));
+
+        assertEquals(0, failFrom(job, ScannerJob.JobStatus.PROCESSING));
+        assertEquals("COMPLETE", statusOf(job));
+    }
+
+    @Test
+    void staleQueuedRead_doesNotFailAClaimedJob() {
+        var job = persistSyncJob(ScannerJob.JobStatus.QUEUED);
+        assertEquals(1, jobs.claimForProcessing(job.getId(), NOW));
+
+        assertEquals(0, failFrom(job, ScannerJob.JobStatus.QUEUED));
+        assertEquals("PROCESSING", statusOf(job));
+    }
+
+    @Test
+    void duplicateInvocation_cannotTakeOverOrFailAPolledJob() {
+        var job = persistJob(ScannerJob.JobStatus.PROCESSING);
+
+        assertEquals(0, jobs.markSubmitted(job.getId(), "ext-2", null, NOW));
+        assertEquals(0, jobs.markFailedBeforeSubmission(job.getId(), "boom", NOW));
+        assertEquals("PROCESSING", statusOf(job));
+        assertEquals(
+                EXTERNAL_ID,
+                jdbc.queryForObject(
+                        "SELECT external_job_id FROM scan_job WHERE id = ?",
+                        String.class,
+                        job.getId()));
+    }
+
+    @Test
+    void readAfterAStatusUpdate_inTheSameTransaction_seesTheNewStatus() {
+        var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+
+        var seen = new TransactionTemplate(txManager).execute(tx -> {
+            jobs.findById(job.getId()).orElseThrow();
+            failFrom(job, ScannerJob.JobStatus.PROCESSING);
+            return jobs.findByScanId(job.getScanId()).get(0).getStatus();
+        });
+
+        assertEquals(ScannerJob.JobStatus.FAILED, seen);
+    }
+
+    @Test
+    void watchdog_doesNotFailAJobWhoseTimeoutBaselineMovedMeanwhile() {
+        var read = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        // Submitted and polled again since the read: same status, later submission time
+        jdbc.update("UPDATE scan_job SET updated_at = ? WHERE id = ?", NOW.plusMinutes(30), read.getId());
+
+        assertEquals(0, timeOut(read));
+        assertEquals("PROCESSING", statusOf(read));
+    }
+
+    @Test
+    void watchdog_doesNotFailARetriedAndReclaimedJob() {
+        var read = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        // Failed, retried and claimed again since the read: same status and claim time, new attempt
+        jdbc.update("UPDATE scan_job SET created_at = ? WHERE id = ?", NOW.plusMinutes(30), read.getId());
+
+        assertEquals(0, timeOut(read));
+        assertEquals("PROCESSING", statusOf(read));
+    }
+
+    @Test
+    void watchdog_failsAJobThatIsStillAsItWasRead() {
+        var read = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+
+        assertEquals(1, timeOut(read));
+        assertEquals("FAILED", statusOf(read));
+    }
+
+    private int timeOut(ScannerJob job) {
+        return jobs.markTimedOut(
+                job.getId(),
+                List.of(job.getStatus()),
+                job.getCreatedAt(),
+                job.getUpdatedAt(),
+                "Timeout",
+                NOW);
+    }
+
+    private int failFrom(ScannerJob job, ScannerJob.JobStatus observed) {
+        return jobs.markFailed(job.getId(), List.of(observed), "Timeout", NOW);
+    }
+
+    private ScannerJob persistSyncJob(ScannerJob.JobStatus status) {
+        return persistJob(status, null);
+    }
+
     private ScannerJob persistJob(ScannerJob.JobStatus status) {
+        return persistJob(status, EXTERNAL_ID);
+    }
+
+    private ScannerJob persistJob(ScannerJob.JobStatus status, String externalJobId) {
         return new TransactionTemplate(txManager).execute(tx -> {
             var scan = new ExtensionScan();
             scan.setNamespaceName("completion-ns");
@@ -159,7 +293,7 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
             job.setScannerType("argus");
             job.setExtensionVersionId(1);
             job.setStatus(status);
-            job.setExternalJobId(EXTERNAL_ID);
+            job.setExternalJobId(externalJobId);
             job.setCreatedAt(NOW);
             job.setUpdatedAt(NOW);
             em.persist(job);

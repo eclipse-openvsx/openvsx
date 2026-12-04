@@ -14,6 +14,7 @@ package org.eclipse.openvsx.scanning;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 
 import org.jobrunr.jobs.annotations.Job;
@@ -138,6 +139,12 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
             return;
         }
 
+        // A duplicate invocation must not resubmit a job that is already being polled
+        if (job.getExternalJobId() != null) {
+            logger.debug("Job {} already submitted, skipping", jobId);
+            return;
+        }
+
         // For unlimited scanners with QUEUED jobs, claim immediately (existing behavior)
         if (job.getStatus() == ScannerJob.JobStatus.QUEUED) {
             int claimed = scanJobRepository.claimForProcessing(jobId, TimeUtil.getCurrentUTC());
@@ -161,8 +168,9 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
                     scannerType,
                     extensionVersionId,
                     e.getMessage());
-            markJobFailed(jobId, e);
-            completionService.checkCompletionSafely(scanId);
+            if (markJobFailed(jobId, e)) {
+                completionService.checkCompletionSafely(scanId);
+            }
             return;
         }
 
@@ -209,10 +217,11 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
         Scanner scanner = scannerRegistry.getScanner(scannerType);
 
         if (scanner == null) {
-            job.setStatus(ScannerJob.JobStatus.FAILED);
-            job.setErrorMessage("Scanner not found: " + scannerType);
-            job.setUpdatedAt(TimeUtil.getCurrentUTC());
-            scanJobRepository.save(job);
+            scanJobRepository.markFailed(
+                    job.getId(),
+                    List.of(job.getStatus()),
+                    "Scanner not found: " + scannerType,
+                    TimeUtil.getCurrentUTC());
             logger.error("Scanner not found: {}", scannerType);
             return null; // Don't retry - scanner will never exist
         }
@@ -236,38 +245,28 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
         // Determine the scan ID before processing (needed for completion check)
         String scanId = job.getScanId();
 
-        // Update job status based on invocation result
-        // For sync scanners: status -> COMPLETE, save threats
-        // For async scanners: status -> SUBMITTED, store external job ID
+        // Each handler changes the job only while it is still PROCESSING, so a result arriving after the
+        // timeout watchdog failed the job is discarded instead of overwriting that verdict.
+        // Async scanners trigger the completion check when polling completes.
         switch (invocation) {
-            case Scanner.Invocation.Completed c ->
-                handleCompletedScan(job, c, scanner, scannerType, extensionVersionId);
+            case Scanner.Invocation.Completed c -> {
+                if (handleCompletedScan(job, c, scanner, scannerType, extensionVersionId)) {
+                    completionService.checkCompletionSafely(scanId);
+                }
+            }
             case Scanner.Invocation.Submitted s ->
                 handleSubmittedScan(job, s, scanner, scannerType, extensionVersionId);
-        }
-
-        scanJobRepository.save(job);
-
-        // Now check if all jobs for this scan are complete.
-        // Only do this for sync scanners (Completed) - async scanners will trigger
-        // completion check when polling completes.
-        if (invocation instanceof Scanner.Invocation.Completed) {
-            completionService.checkCompletionSafely(scanId);
         }
     }
 
     /**
      * Mark a job as failed after an exception.
      */
-    private void markJobFailed(Long jobId, Exception e) {
-        ScannerJob job = scanJobRepository.findById(jobId).orElse(null);
-        if (job == null || job.getStatus().isTerminal()) {
-            return;
-        }
-        job.setStatus(ScannerJob.JobStatus.FAILED);
-        job.setErrorMessage("Scanner invocation failed: " + e.getMessage());
-        job.setUpdatedAt(TimeUtil.getCurrentUTC());
-        scanJobRepository.save(job);
+    private boolean markJobFailed(Long jobId, Exception e) {
+        return scanJobRepository.markFailedBeforeSubmission(
+                jobId,
+                "Scanner invocation failed: " + e.getMessage(),
+                TimeUtil.getCurrentUTC()) > 0;
     }
 
     /**
@@ -279,8 +278,10 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
     /**
      * Handle a completed (synchronous) scan result.
      * Marks job as complete, saves any threats found, and records result for audit.
+     *
+     * @return whether the job was completed, {@code false} if it was no longer PROCESSING
      */
-    private void handleCompletedScan(
+    private boolean handleCompletedScan(
             ScannerJob job,
             Scanner.Invocation.Completed completed,
             Scanner scanner,
@@ -291,17 +292,21 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
         // For sync scanners this is the claimForProcessing time.
         LocalDateTime startedAt = job.getUpdatedAt();
 
-        // Mark job as complete
-        job.setStatus(ScannerJob.JobStatus.COMPLETE);
-        job.setExternalJobId(null); // No external job for sync scanners
-        job.setUpdatedAt(TimeUtil.getCurrentUTC());
-
-        // Process result: save threats, determine check result, record audit
-        var processed = persistenceService.processCompletedScan(
+        // Status, threats and check result commit together
+        var processed = persistenceService.completeScannerJob(
                 job,
+                null,
                 completed.result(),
                 scanner.enforcesThreats(),
                 startedAt);
+        if (processed == null) {
+            logger.info(
+                    "Scanner {} result discarded, job {} is no longer processing (extension version: {})",
+                    scannerType,
+                    job.getId(),
+                    extensionVersionId);
+            return false;
+        }
 
         // Only log when threats were found
         if (processed.checkResult() == ScanCheckResult.CheckResult.QUARANTINE) {
@@ -318,6 +323,7 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
                     processed.summary(),
                     extensionVersionId);
         }
+        return true;
     }
 
     /**
@@ -334,23 +340,24 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
         var submission = submitted.submission();
         String externalJobId = submission.externalJobId();
 
-        // Mark job as submitted to external service (requires polling)
-        job.setStatus(ScannerJob.JobStatus.SUBMITTED);
-        job.setExternalJobId(externalJobId);
-        job.setUpdatedAt(TimeUtil.getCurrentUTC());
-
         // Store file hashes for async scanners with file extraction
         // This allows looking up hashes when results come back later
+        String fileHashesJson = null;
         if (submission.hasFileHashes()) {
             Map<String, String> fileHashes = submission.fileHashes();
-            String fileHashesJson = persistenceService.serializeFileHashes(fileHashes);
-            if (fileHashesJson != null) {
-                job.setFileHashesJson(fileHashesJson);
-                logger.debug(
-                        "Stored {} file hashes for async scan job {}",
-                        fileHashes.size(),
-                        externalJobId);
-            }
+            fileHashesJson = persistenceService.serializeFileHashes(fileHashes);
+        }
+
+        // Mark job as submitted to external service (requires polling)
+        if (scanJobRepository
+                .markSubmitted(job.getId(), externalJobId, fileHashesJson, TimeUtil.getCurrentUTC()) == 0) {
+            logger.info(
+                    "Scanner {} submission {} discarded, job {} is no longer processing (extension version: {})",
+                    scannerType,
+                    externalJobId,
+                    job.getId(),
+                    extensionVersionId);
+            return;
         }
 
         logger.debug(

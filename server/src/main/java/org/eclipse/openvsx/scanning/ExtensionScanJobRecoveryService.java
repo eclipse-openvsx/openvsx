@@ -579,8 +579,9 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
             processed++;
 
             if (job.getCreatedAt().isBefore(oneHourAgo)) {
-                markFailed(job, "Stuck in QUEUED for over 1 hour");
-                completionService.checkCompletionSafely(job.getScanId());
+                if (markTimedOut(job, "Stuck in QUEUED for over 1 hour")) {
+                    completionService.checkCompletionSafely(job.getScanId());
+                }
             } else {
                 try {
                     job.setRecoveryInProgress(true);
@@ -596,8 +597,9 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
                 } catch (Exception e) {
                     logger.error("Failed to re-enqueue job {}", job.getScanId());
                     job.setRecoveryInProgress(false);
-                    markFailed(job, "Recovery failed: " + e.getMessage());
-                    completionService.checkCompletionSafely(job.getScanId());
+                    if (markFailed(job, "Recovery failed: " + e.getMessage())) {
+                        completionService.checkCompletionSafely(job.getScanId());
+                    }
                 }
             }
         }
@@ -626,12 +628,15 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
             long activeMinutes = Duration.between(baseline, now).toMinutes();
 
             if (activeMinutes >= timeoutMinutes) {
-                markFailed(
+                var marked = markTimedOut(
                         job,
                         String.format(
                                 "Timeout: exceeded %d min limit (active: %d min)",
                                 timeoutMinutes,
                                 activeMinutes));
+                if (!marked) {
+                    continue;
+                }
                 completionService.checkCompletionSafely(job.getScanId());
                 timedOut++;
                 logger.error(
@@ -665,12 +670,15 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
                 int maxWait = scanner.getMaxQueueWaitMinutes();
                 long waitMinutes = Duration.between(job.getCreatedAt(), now).toMinutes();
                 if (waitMinutes >= maxWait) {
-                    markFailed(
+                    var marked = markTimedOut(
                             job,
                             String.format(
                                     "Queued too long: waited %d min (limit: %d min)",
                                     waitMinutes,
                                     maxWait));
+                    if (!marked) {
+                        continue;
+                    }
                     completionService.checkCompletionSafely(job.getScanId());
                     timedOut++;
                     logger.warn(
@@ -687,11 +695,33 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
         }
     }
 
-    private void markFailed(ScannerJob job, String errorMessage) {
-        job.setStatus(ScannerJob.JobStatus.FAILED);
-        job.setErrorMessage(errorMessage);
-        job.setPollLeaseUntil(null);
-        job.setUpdatedAt(TimeUtil.getCurrentUTC());
-        scanJobRepository.save(job);
+    // Fails a timed-out job only while it still has the status and timestamps the timeout was computed from,
+    // so a job claimed, submitted or retried meanwhile keeps its newer state.
+    private boolean markTimedOut(ScannerJob job, String errorMessage) {
+        var marked = scanJobRepository.markTimedOut(
+                job.getId(),
+                List.of(job.getStatus()),
+                job.getCreatedAt(),
+                job.getUpdatedAt(),
+                errorMessage,
+                TimeUtil.getCurrentUTC()) > 0;
+        if (!marked) {
+            logger.debug("Scan job {} changed meanwhile, not failing it: {}", job.getId(), errorMessage);
+        }
+        return marked;
+    }
+
+    // Fails the job only while it is still in the status read for this decision, so a job that completed,
+    // was submitted or was claimed meanwhile keeps its newer state.
+    private boolean markFailed(ScannerJob job, String errorMessage) {
+        var marked = scanJobRepository.markFailed(
+                job.getId(),
+                List.of(job.getStatus()),
+                errorMessage,
+                TimeUtil.getCurrentUTC()) > 0;
+        if (!marked) {
+            logger.debug("Scan job {} changed meanwhile, not failing it: {}", job.getId(), errorMessage);
+        }
+        return marked;
     }
 }

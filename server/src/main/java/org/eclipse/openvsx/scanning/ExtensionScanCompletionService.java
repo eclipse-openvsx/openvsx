@@ -596,6 +596,10 @@ public class ExtensionScanCompletionService implements JobRequestHandler<Handler
         int warningThreatCount = 0;
 
         for (ScannerJob job : jobs) {
+            // Only a COMPLETE job's threats are its result; anything else attached to a job is left over
+            if (job.getStatus() != ScannerJob.JobStatus.COMPLETE) {
+                continue;
+            }
             List<ExtensionThreat> threats = extensionThreatRepository.findByJobId(job.getId());
 
             if (!threats.isEmpty()) {

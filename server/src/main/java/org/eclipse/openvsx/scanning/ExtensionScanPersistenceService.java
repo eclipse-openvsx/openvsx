@@ -441,19 +441,24 @@ public class ExtensionScanPersistenceService {
      * Mark a job COMPLETE and process its result in one transaction, so a failure while storing the
      * threats or the check result also leaves the job non-terminal and the result can be fetched again.
      *
-     * @param externalJobId the submission the result belongs to, as captured before fetching it
+     * @param externalJobId the submission the result belongs to, as captured before fetching it, or {@code null}
+     *        for a sync scanner, whose job must still be PROCESSING
      * @return the processed result, or {@code null} if the job already reached a terminal status or no longer
      *         belongs to that submission
      */
     @Transactional(TxType.REQUIRES_NEW)
     public @Nullable CompletedScanResult completeScannerJob(
             @NonNull ScannerJob job,
-            @NonNull String externalJobId,
+            @Nullable String externalJobId,
             Scanner.@NonNull Result result,
             boolean scannerEnforced,
             @NonNull LocalDateTime startedAt
     ) {
-        if (scannerJobRepository.markComplete(job.getId(), externalJobId, TimeUtil.getCurrentUTC()) == 0) {
+        var now = TimeUtil.getCurrentUTC();
+        var marked = externalJobId == null
+                ? scannerJobRepository.markSyncComplete(job.getId(), now)
+                : scannerJobRepository.markComplete(job.getId(), externalJobId, now);
+        if (marked == 0) {
             return null;
         }
         return processCompletedScan(job, result, scannerEnforced, startedAt);

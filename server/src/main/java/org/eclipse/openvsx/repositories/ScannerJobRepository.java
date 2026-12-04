@@ -13,6 +13,7 @@
 package org.eclipse.openvsx.repositories;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -87,7 +88,7 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
      * Returns 1 if claimed, 0 if the job was already claimed by another worker.
      * The WHERE status='QUEUED' guard prevents double-processing across pods.
      */
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'PROCESSING', j.recoveryInProgress = false, "
@@ -100,7 +101,7 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
      * Returns 1 if marked, 0 if the job is gone, already terminal (e.g. failed by the timeout watchdog),
      * or was reset or resubmitted since that submission.
      */
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'COMPLETE', j.errorMessage = null, j.pollLeaseUntil = null, "
@@ -110,6 +111,90 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     int markComplete(
             @Param("id") long id,
             @Param("externalJobId") String externalJobId,
+            @Param("now") LocalDateTime now
+    );
+
+    /**
+     * Atomically mark a sync job COMPLETE while it is still PROCESSING.
+     * Returns 0 if the job is gone or moved on meanwhile (e.g. failed by the timeout watchdog).
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.status = 'COMPLETE', j.errorMessage = null, j.pollLeaseUntil = null, "
+                + "j.updatedAt = :now WHERE j.id = :id AND j.status = 'PROCESSING' AND j.externalJobId IS NULL"
+    )
+    int markSyncComplete(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    /**
+     * Atomically mark a job SUBMITTED to an external scanner while it is still PROCESSING and unsubmitted.
+     * Returns 0 if the job is gone, moved on, or was already submitted by another invocation.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.status = 'SUBMITTED', j.externalJobId = :externalJobId, "
+                + "j.fileHashesJson = :fileHashesJson, j.updatedAt = :now "
+                + "WHERE j.id = :id AND j.status = 'PROCESSING' AND j.externalJobId IS NULL"
+    )
+    int markSubmitted(
+            @Param("id") long id,
+            @Param("externalJobId") String externalJobId,
+            @Param("fileHashesJson") String fileHashesJson,
+            @Param("now") LocalDateTime now
+    );
+
+    /**
+     * Atomically mark a job FAILED while it is still in one of the statuses the caller observed.
+     * Returns 0 if the job is gone or moved on meanwhile.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.status = 'FAILED', j.errorMessage = :errorMessage, j.pollLeaseUntil = null, "
+                + "j.updatedAt = :now WHERE j.id = :id AND j.status IN :from"
+    )
+    int markFailed(
+            @Param("id") long id,
+            @Param("from") Collection<ScannerJob.JobStatus> from,
+            @Param("errorMessage") String errorMessage,
+            @Param("now") LocalDateTime now
+    );
+
+    /**
+     * Atomically fail a job the watchdog found timed out, while it is still in the status and timestamps it read.
+     * createdAt and updatedAt are the timeout baselines; a claim, submission or retry changes one of them.
+     * Returns 0 if the job is gone or moved on meanwhile.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.status = 'FAILED', j.errorMessage = :errorMessage, j.pollLeaseUntil = null, "
+                + "j.updatedAt = :now WHERE j.id = :id AND j.status IN :from "
+                + "AND j.createdAt = :createdAt AND j.updatedAt = :updatedAt"
+    )
+    int markTimedOut(
+            @Param("id") long id,
+            @Param("from") Collection<ScannerJob.JobStatus> from,
+            @Param("createdAt") LocalDateTime createdAt,
+            @Param("updatedAt") LocalDateTime updatedAt,
+            @Param("errorMessage") String errorMessage,
+            @Param("now") LocalDateTime now
+    );
+
+    /**
+     * Atomically mark a job FAILED while it is still PROCESSING and not yet submitted to an external scanner.
+     * Returns 0 if the job is gone, moved on, or is being polled for a submission.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.status = 'FAILED', j.errorMessage = :errorMessage, j.pollLeaseUntil = null, "
+                + "j.updatedAt = :now WHERE j.id = :id AND j.status = 'PROCESSING' AND j.externalJobId IS NULL"
+    )
+    int markFailedBeforeSubmission(
+            @Param("id") long id,
+            @Param("errorMessage") String errorMessage,
             @Param("now") LocalDateTime now
     );
 
