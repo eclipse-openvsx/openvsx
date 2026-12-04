@@ -538,9 +538,9 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
 
     /**
      * Monitor stuck jobs and timeouts.
+     * Not transactional: each job update commits by itself, so a failing completion check cannot undo the others.
      */
     @Job(name = "Scan job watchdog", retries = 0)
-    @Transactional
     public void run(HandlerJobRequest<?> jobRequest) throws Exception {
         recoverStuckQueuedJobs();
         checkTimeouts();

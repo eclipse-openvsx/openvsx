@@ -33,6 +33,7 @@ Releases up to and including v1.2.0 were backfilled from the GitHub release note
 - Concurrent scanner job updates no longer overwrite each other, so a late scanner result cannot undo a timeout or an admin retry ([#2301](https://github.com/eclipse-openvsx/openvsx/issues/2301))
 - Retrying a scan's failed jobs skips jobs that changed meanwhile and answers 409 only if none could be retried
 - A scanner job whose recovery re-enqueue was lost now fails after an hour instead of staying queued forever
+- An error while completing one scan no longer rolls back the other scanner job timeouts of the same watchdog run
 
 ### Dependencies
 
