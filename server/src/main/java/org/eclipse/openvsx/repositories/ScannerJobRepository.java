@@ -17,6 +17,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -141,7 +142,7 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'SUBMITTED', j.externalJobId = :externalJobId, "
-                + "j.fileHashesJson = :fileHashesJson, j.updatedAt = :now "
+                + "j.fileHashesJson = :fileHashesJson, j.pollLeaseUntil = :pollLease, j.updatedAt = :now "
                 + "WHERE j.id = :id AND j.createdAt = :createdAt AND j.status = 'PROCESSING' AND j.externalJobId IS NULL"
     )
     int markSubmitted(
@@ -149,6 +150,7 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
             @Param("createdAt") LocalDateTime createdAt,
             @Param("externalJobId") String externalJobId,
             @Param("fileHashesJson") String fileHashesJson,
+            @Param("pollLease") LocalDateTime pollLease,
             @Param("now") LocalDateTime now
     );
 
@@ -207,31 +209,57 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     );
 
     /**
-     * Atomically record another poll of a job while it still belongs to the given submission.
+     * Atomically record another poll of a job while it still belongs to the given submission and the polling chain
+     * still holds its lease, and hand the lease on to the next poll.
      * Leaves updatedAt alone, since it holds the submission time used for timeouts.
-     * Returns 0 if the job is gone, terminal, or was reset or resubmitted meanwhile.
+     * Returns 0 if the job is gone, terminal, reset or resubmitted, or another chain took over polling.
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'PROCESSING', j.pollAttempts = :pollAttempts, "
-                + "j.errorMessage = :errorMessage, j.pollLeaseUntil = null "
-                + "WHERE j.id = :id AND j.externalJobId = :externalJobId AND j.status IN ('SUBMITTED', 'PROCESSING')"
+                + "j.errorMessage = :errorMessage, j.pollLeaseUntil = :nextLease "
+                + "WHERE j.id = :id AND j.externalJobId = :externalJobId AND j.status IN ('SUBMITTED', 'PROCESSING') "
+                + "AND j.pollLeaseUntil = :lease"
     )
     int updatePollState(
             @Param("id") long id,
             @Param("externalJobId") String externalJobId,
             @Param("pollAttempts") int pollAttempts,
-            @Param("errorMessage") String errorMessage
+            @Param("errorMessage") String errorMessage,
+            @Param("lease") LocalDateTime lease,
+            @Param("nextLease") LocalDateTime nextLease
     );
 
     /**
-     * Clear a job's poll lease. Touches no other column, so it cannot undo a concurrent status change.
+     * Atomically take a job's poll lease for a polling chain: while the job is polled for the given submission and
+     * the lease is free, expired, or already the chain's own (pass null for a chain that owns none).
+     * Returns 0 if another chain holds the lease, or the job is gone, terminal, reset or resubmitted.
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
-    @Query("UPDATE ScannerJob j SET j.pollLeaseUntil = null WHERE j.id = :id")
-    int clearPollLease(@Param("id") long id);
+    @Query(
+        "UPDATE ScannerJob j SET j.pollLeaseUntil = :newLease "
+                + "WHERE j.id = :id AND j.externalJobId = :externalJobId AND j.status IN ('SUBMITTED', 'PROCESSING') "
+                + "AND (j.pollLeaseUntil IS NULL OR j.pollLeaseUntil < :now OR j.pollLeaseUntil = :ownLease)"
+    )
+    int acquirePollLease(
+            @Param("id") long id,
+            @Param("externalJobId") String externalJobId,
+            @Param("ownLease")
+            @Nullable LocalDateTime ownLease,
+            @Param("newLease") LocalDateTime newLease,
+            @Param("now") LocalDateTime now
+    );
+
+    /**
+     * Release a poll lease the caller holds. Touches no other column, so it cannot undo a concurrent status change,
+     * and leaves a lease another chain took over alone.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Transactional
+    @Query("UPDATE ScannerJob j SET j.pollLeaseUntil = null WHERE j.id = :id AND j.pollLeaseUntil = :lease")
+    int clearPollLease(@Param("id") long id, @Param("lease") LocalDateTime lease);
 
     /**
      * Atomically mark a job REMOVED while it is still in one of the statuses the caller observed.

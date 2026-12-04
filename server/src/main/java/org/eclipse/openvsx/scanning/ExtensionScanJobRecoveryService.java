@@ -187,13 +187,25 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
             // --- Async jobs: schedule a recovery poll ---
             if (scanner.isAsync() &&
                     (status == ScannerJob.JobStatus.SUBMITTED || status == ScannerJob.JobStatus.PROCESSING)) {
+                // Only a job whose polling chain died has a free or expired lease; a live chain keeps polling
+                Instant pollTime = Instant.now().plusSeconds(10);
+                var lease = ScannerPollRequest.leaseFor(pollTime);
+                var acquired = job.getExternalJobId() != null && scanJobRepository.acquirePollLease(
+                        job.getId(),
+                        job.getExternalJobId(),
+                        null,
+                        lease,
+                        TimeUtil.getCurrentUTC()) > 0;
+                if (!acquired) {
+                    continue;
+                }
                 try {
-                    Instant pollTime = Instant.now().plusSeconds(10);
-                    jobScheduler.schedule(pollTime, new ScannerPollRequest(job.getId()));
+                    jobScheduler.schedule(pollTime, new ScannerPollRequest(job.getId(), lease));
                     asyncJobsScheduled++;
                     logger.info("Scheduled recovery poll for job {} (scanner: {})", job.getId(), scannerType);
                 } catch (Exception e) {
                     logger.warn("Failed to schedule recovery poll for job {}: {}", job.getId(), e.getMessage());
+                    scanJobRepository.clearPollLease(job.getId(), lease);
                 }
                 continue;
             }

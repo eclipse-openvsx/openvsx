@@ -13,15 +13,18 @@
 package org.eclipse.openvsx.scanning;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 import org.jobrunr.scheduling.JobRequestScheduler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import org.eclipse.openvsx.entities.ScanCheckResult;
 import org.eclipse.openvsx.entities.ScannerJob;
 import org.eclipse.openvsx.repositories.ScannerJobRepository;
+import org.eclipse.openvsx.util.TimeUtil;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -29,6 +32,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.*;
 
@@ -46,6 +50,7 @@ class ScannerPollHandlerTest {
             persistence,
             scheduler,
             completion);
+    private static final LocalDateTime OWN_LEASE = LocalDateTime.of(2026, 1, 1, 10, 0);
     private ScannerJob job;
 
     @BeforeEach
@@ -59,12 +64,13 @@ class ScannerPollHandlerTest {
         when(repo.findById(1L)).thenReturn(Optional.of(job));
         when(registry.getScanner("argus")).thenReturn(scanner);
         when(scanner.isAsync()).thenReturn(true);
-        when(repo.updatePollState(anyLong(), any(), anyInt(), any())).thenReturn(1);
+        when(repo.acquirePollLease(anyLong(), any(), any(), any(), any())).thenReturn(1);
+        when(repo.updatePollState(anyLong(), any(), anyInt(), any(), any(), any())).thenReturn(1);
         when(repo.markSubmissionFailed(anyLong(), any(), any(), any())).thenReturn(1);
     }
 
     private void poll() throws Exception {
-        handler.run(new ScannerPollRequest(1L));
+        handler.run(new ScannerPollRequest(1L, OWN_LEASE));
     }
 
     private void completeWith(Scanner.Result result) throws Exception {
@@ -126,8 +132,8 @@ class ScannerPollHandlerTest {
 
         poll();
 
-        verify(repo).updatePollState(eq(1L), eq("ext"), anyInt(), any());
-        verify(repo, never()).updatePollState(anyLong(), eq("ext-2"), anyInt(), any());
+        verify(repo).updatePollState(eq(1L), eq("ext"), anyInt(), any(), any(), any());
+        verify(repo, never()).updatePollState(anyLong(), eq("ext-2"), anyInt(), any(), any(), any());
     }
 
     @Test
@@ -146,7 +152,13 @@ class ScannerPollHandlerTest {
 
         poll();
 
-        verify(repo).updatePollState(1L, "ext", 1, ScannerPollHandler.UNCONFIRMED_FAILURE);
+        verify(repo).updatePollState(
+                eq(1L),
+                eq("ext"),
+                eq(1),
+                eq(ScannerPollHandler.UNCONFIRMED_FAILURE),
+                any(),
+                any());
         verify(repo, never()).markSubmissionFailed(anyLong(), any(), any(), any());
         verify(scheduler).schedule(any(Instant.class), any(ScannerPollRequest.class));
         verify(completion, never()).checkCompletionSafely(anyString());
@@ -178,7 +190,7 @@ class ScannerPollHandlerTest {
     @Test
     void pollOfAJobThatMovedOnMeanwhile_doesNotScheduleAnother() throws Exception {
         when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.PROCESSING);
-        when(repo.updatePollState(anyLong(), any(), anyInt(), any())).thenReturn(0);
+        when(repo.updatePollState(anyLong(), any(), anyInt(), any(), any(), any())).thenReturn(0);
 
         poll();
 
@@ -192,7 +204,7 @@ class ScannerPollHandlerTest {
 
         poll();
 
-        verify(repo).updatePollState(1L, "ext", 1, null);
+        verify(repo).updatePollState(eq(1L), eq("ext"), eq(1), isNull(), any(), any());
     }
 
     @Test
@@ -201,7 +213,70 @@ class ScannerPollHandlerTest {
 
         assertDoesNotThrow(this::poll);
 
-        verify(repo).updatePollState(eq(1L), eq("ext"), eq(1), startsWith("Poll failed"));
+        verify(repo).updatePollState(eq(1L), eq("ext"), eq(1), startsWith("Poll failed"), any(), any());
         verify(scheduler).schedule(any(Instant.class), any(ScannerPollRequest.class));
+    }
+
+    // ---- poll lease ----
+
+    @Test
+    void chainThatCannotTakeTheLease_endsWithoutPolling() throws Exception {
+        when(repo.acquirePollLease(anyLong(), any(), any(), any(), any())).thenReturn(0);
+
+        poll();
+
+        verify(repo).acquirePollLease(eq(1L), eq("ext"), eq(OWN_LEASE), any(), any());
+        verify(scanner, never()).pollStatus(any());
+        verifyNoInteractions(scheduler, persistence, completion);
+    }
+
+    @Test
+    void nextPoll_carriesTheLeaseHandedOverToIt() throws Exception {
+        when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.PROCESSING);
+
+        poll();
+
+        var inFlight = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(repo).acquirePollLease(eq(1L), eq("ext"), eq(OWN_LEASE), inFlight.capture(), any());
+        var next = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(repo).updatePollState(eq(1L), eq("ext"), eq(1), isNull(), eq(inFlight.getValue()), next.capture());
+        var request = ArgumentCaptor.forClass(ScannerPollRequest.class);
+        verify(scheduler).schedule(any(Instant.class), request.capture());
+        assertEquals(next.getValue(), ScannerPollRequest.leaseOf(request.getValue()));
+    }
+
+    @Test
+    void validOwnLease_isKeptForThePoll_soARerunOfTheSameRequestStillMatches() throws Exception {
+        var own = TimeUtil.getCurrentUTC().plusMinutes(5).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.PROCESSING);
+
+        handler.run(new ScannerPollRequest(1L, own));
+
+        verify(repo).acquirePollLease(eq(1L), eq("ext"), eq(own), eq(own), any());
+        verify(repo).updatePollState(eq(1L), eq("ext"), eq(1), isNull(), eq(own), any());
+    }
+
+    @Test
+    void unexpectedError_releasesOnlyItsOwnLease_forJobRunrsRetry() throws Exception {
+        when(scanner.pollStatus(any())).thenThrow(new IllegalStateException("boom"));
+
+        assertThrows(IllegalStateException.class, this::poll);
+
+        var inFlight = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(repo).acquirePollLease(anyLong(), any(), any(), inFlight.capture(), any());
+        verify(repo).clearPollLease(1L, inFlight.getValue());
+    }
+
+    @Test
+    void failedScheduling_releasesTheHandedOverLease() throws Exception {
+        when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.PROCESSING);
+        doThrow(new RuntimeException("JobRunr unavailable")).when(scheduler)
+                .schedule(any(Instant.class), any(ScannerPollRequest.class));
+
+        poll();
+
+        var next = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(repo).updatePollState(anyLong(), any(), anyInt(), any(), any(), next.capture());
+        verify(repo).clearPollLease(1L, next.getValue());
     }
 }
