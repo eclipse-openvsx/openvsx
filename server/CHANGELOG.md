@@ -6,9 +6,32 @@ Releases up to and including v1.2.0 were backfilled from the GitHub release note
 
 ## [next] (unreleased)
 
+### Added
+
+- Backfill uploads can skip the aggregate refresh (`refresh=false`), and `POST /admin/api/analytics/downloads/refresh` refreshes a range of days once ([#2454](https://github.com/eclipse-openvsx/openvsx/pull/2454))
+- The `NAME_SIMILARITY` scanner flags a version whose name or display name resembles another namespace's active extension, after publication and by default without enforcing; configured by `ovsx.scanning.name-similarity.*` ([#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
+- `/admin/name-squatting/collisions` and `/admin/name-squatting/allowlist` let admins with `manage_extensions` review look-alike extensions and allow pairs that are not squatting ([#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
+- **Upgrade:** `V1_86` creates the `pg_trgm` extension and `V1_87` builds three indexes `CONCURRENTLY`, which delays the first start but not writes; Flyway now takes its PostgreSQL advisory lock per session, so a pooler must run in session mode ([doc/deployment.md](../doc/deployment.md#name-similarity-indexes), [#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
+- `GET /admin/trusted-publishers` and `GET /admin/trusted-publishers/overview` let admins (`manage_publishers`) search every trusted publisher in the registry and check the trusted publishing setup ([#2277](https://github.com/eclipse-openvsx/openvsx/issues/2277))
+
+### Deprecated
+
+- The Levenshtein similarity publish check (`NAME_SQUATTING`, `ovsx.scanning.similarity.*`) is superseded by the `NAME_SIMILARITY` scanner and will be removed in a future release; it logs a warning on startup when enabled ([#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
+
 ### Fixed
 
+- Adding, removing or changing a namespace member through `/user/namespace/{namespace}/role` now refreshes the cached namespace details, so the `verified` flag no longer stays stale after an owner change
+- A failed asynchronous publish is retried again (up to 3 times, an `Error` is not retried), and the uploaded package is kept until the last attempt instead of being deleted after the first ([#2449](https://github.com/eclipse-openvsx/openvsx/issues/2449))
+- Namespace details are cached under one key whatever the case of the namespace name in the request, so a differently-cased URL no longer serves stale details after a member, details or logo change ([#2445](https://github.com/eclipse-openvsx/openvsx/issues/2445))
+- Deleting an extension is no longer refused because of removed versions of other extensions that depended on it ([#2441](https://github.com/eclipse-openvsx/openvsx/issues/2441))
+- The Redis cluster client refreshes its node list every 60 seconds, so the rate-limit, gitleaks rules and settings update subscribers reconnect after the cluster nodes change address instead of failing with "No reachable node in cluster" until restart
 - Tighten the validation of the zip structure of uploaded VSIX files
+
+### Dependencies
+
+- Remove the unused `micrometer-tracing-bridge-otel` and `opentelemetry-exporter-zipkin` dependencies and the 1.64.0 exporter pin; traces are still exported to Zipkin through Brave ([#2432](https://github.com/eclipse-openvsx/openvsx/issues/2432))
+- Bump Spring Boot to 4.0.10, with Jackson 2.21.8 and 3.1.8, Jetty 12.1.15 and Netty 4.2.20.Final
+- Force the transitive `org.json` (from `jedis`) from 20251224 to 20260814, fixing unbounded CPU use when parsing very long numbers ([#2491](https://github.com/eclipse-openvsx/openvsx/pull/2491))
 
 ## [1.4.0] - 2026-11-09
 

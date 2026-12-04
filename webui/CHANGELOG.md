@@ -2,6 +2,29 @@
 
 This change log covers only the frontend library (webui) of Open VSX.
 
+## [next] (unreleased)
+
+### Added
+
+- Add an Install menu next to Download on extension detail pages that opens the extension in Antigravity, Cursor, Kiro, Positron, VS Code Insiders, VSCodium or Windsurf, listed alphabetically (#363)
+- A Name Squatting admin page to review look-alike extensions and allow pairs; `ExtensionRegistryService.admin` gains `getNameSquattingCollisions`, `getNameSquattingAllowlist`, `allowNameSquattingPair` and `removeNameSquattingAllow` ([#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
+- A Trusted publishers admin page lists every trusted publisher and each provider's state; `AdminService` gains `getTrustedPublishers` and `getTrustedPublishingOverview` ([#2277](https://github.com/eclipse-openvsx/openvsx/issues/2277))
+
+### Fixed
+
+- An extension URL with a target platform, `/extension/<namespace>/<name>/<platform>/...`, redirects to the same URL without the platform instead of showing "Extension Not Found" (#2433)
+- Scan admin allow/block and file-decision delete act only on checked rows still listed after a refresh, matching what the confirm dialog shows (#2451)
+- Scan admin allow/block and file-decision confirm dialogs show progress and can't be confirmed again or dismissed while their request is in flight, so a double click no longer sends the decision twice (#2460)
+
+### Removed
+
+- **Breaking:** `ExtensionDetailRoutes.MAIN_TARGET`, `LATEST_TARGET`, `PRE_RELEASE_TARGET`, `REVIEWS_TARGET`, `CHANGES_TARGET` and `Parameters.TARGET`, whose regex parameter never matched under React Router v6 (#2433)
+
+### Dependencies
+
+- Bump react-router from 7.18.2 to 7.18.5 (#2479)
+- Bump dompurify from 3.4.17 to 3.5.0 (#2490)
+
 ## [1.4.0] - 2026-11-09
 
 ### Added

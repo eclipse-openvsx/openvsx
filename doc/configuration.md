@@ -878,6 +878,144 @@ Whether removing an extension through the extension control file also removes wh
 
 Whether to generate a signature archive (sigzip) for published extensions. By default it does nothing. There are 3 modes: `create`, `renew` and `delete`. When `renew` is specified, then on startup a new keypair is generated and a new signature is generated for each extension version in the background. When `create` is specified then on startup, if no keypair exists, a keypair is created and a signature is generated for each extension version in the background. A signature is generated for newly published extension versions in both `renew` and `create` modes. The `delete` mode deletes the keypair and all generated signatures.
 
+## Name Similarity
+
+The `NAME_SIMILARITY` scanner flags a version whose extension name or display name matches or resembles another namespace's active extension, for an admin to review on the name squatting dashboard. It runs as a scanner job after publication, so its lookups never hold up the publish request, and like every scanner it runs only while `ovsx.scanning.enabled` is `true`. By default it only flags: its threats are not enforced, and a failed scan does not hold up activation.
+
+It supersedes the Levenshtein-based similarity publish check (`ovsx.scanning.similarity.*`, check type `NAME_SQUATTING`), which is deprecated and will be removed in a future release; see [Similarity (Deprecated)](#similarity-deprecated). Despite the similar prefixes, the two are configured independently.
+
+| Property      | `ovsx.scanning.name-similarity.enabled`
+|---------------|----------------------------------------
+| Type          | boolean
+| Default       | `true`
+| Compatibility | Since 1.5.0
+
+Whether the `NAME_SIMILARITY` scanner runs on publish. The dashboard works either way, but without the scanner it has no flagged versions to show beyond extensions sharing a display name.
+
+| Property      | `ovsx.scanning.name-similarity.enforced`
+|---------------|-----------------------------------------
+| Type          | boolean
+| Default       | `false`
+| Compatibility | Since 1.5.0
+
+Whether a match quarantines the version for an admin to review, instead of only flagging it.
+
+| Property      | `ovsx.scanning.name-similarity.required`
+|---------------|-----------------------------------------
+| Type          | boolean
+| Default       | `false`
+| Compatibility | Since 1.5.0
+
+Whether a failed scan, such as one whose lookup ran out of `statement-timeout`, holds up activation of the version.
+
+| Property      | `ovsx.scanning.name-similarity.name-threshold`
+|---------------|-----------------------------------------------
+| Type          | number
+| Default       | `0.7`
+| Compatibility | Since 1.5.0
+
+Lowest trigram similarity, above 0 and at most 1, at which two extension names count as a match. A value out of range stops the server from starting.
+
+| Property      | `ovsx.scanning.name-similarity.display-name-threshold`
+|---------------|-------------------------------------------------------
+| Type          | number
+| Default       | `0.7`
+| Compatibility | Since 1.5.0
+
+Lowest trigram similarity, above 0 and at most 1, at which two display names count as a match. A value out of range stops the server from starting.
+
+| Property      | `ovsx.scanning.name-similarity.min-fuzzy-length`
+|---------------|-------------------------------------------------
+| Type          | integer
+| Default       | `4`
+| Compatibility | Since 1.5.0
+
+Names shorter than this, once normalized, only match exactly, since trigram scores of very short strings say little. Must be at least 1.
+
+| Property      | `ovsx.scanning.name-similarity.max-matches`
+|---------------|--------------------------------------------
+| Type          | integer
+| Default       | `10`
+| Compatibility | Since 1.5.0
+
+Most matches looked up per field and name, which bounds the work a very generic name causes. Must be at least 1.
+
+| Property      | `ovsx.scanning.name-similarity.statement-timeout`
+|---------------|--------------------------------------------------
+| Type          | duration
+| Default       | `10s`
+| Compatibility | Since 1.5.0
+
+How long one lookup may run before the database cancels it, for the scanner and the dashboard alike. A cancelled lookup fails the scan, which holds up activation only when `required` is set; a cancelled dashboard lookup answers 503 and suggests raising this value. A dashboard page stops looking up new candidates once half this time has passed and stops regrouping the look-alikes it found once all of it has passed; lookups already running can still finish, so a page can take somewhat longer than this. The next page continues where it stopped. Must be positive.
+
+## Similarity (Deprecated)
+
+The Levenshtein-based `NAME_SQUATTING` publish check is deprecated in favour of the [`NAME_SIMILARITY` scanner](#name-similarity) and will be removed in a future release. Despite the similar prefix, `ovsx.scanning.similarity.*` configures only this check; `ovsx.scanning.name-similarity.*` configures the scanner. The two are independent and can run together. When this check is enabled, the server logs a deprecation warning on startup.
+
+| Property      | `ovsx.scanning.similarity.enabled`
+|---------------|-----------------------------------
+| Type          | boolean
+| Default       | `false`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Whether the `NAME_SQUATTING` check runs on publish. When it does, it also checks a new namespace name against existing ones on creation.
+
+| Property      | `ovsx.scanning.similarity.enforced`
+|---------------|------------------------------------
+| Type          | boolean
+| Default       | `true`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Whether a match blocks publication. When `false`, a match is only recorded.
+
+| Property      | `ovsx.scanning.similarity.required`
+|---------------|------------------------------------
+| Type          | boolean
+| Default       | `true`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Whether an error during the check blocks publication.
+
+| Property      | `ovsx.scanning.similarity.only-check-new-extensions`
+|---------------|-----------------------------------------------------
+| Type          | boolean
+| Default       | `false`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Whether only the first version of an extension is checked, so updates of an existing extension are never blocked.
+
+| Property      | `ovsx.scanning.similarity.similarity-threshold`
+|---------------|------------------------------------------------
+| Type          | number
+| Default       | `0.2`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Fraction of the identifier length the Levenshtein edit distance must reach for two names not to count as too similar; larger values are stricter. A value outside 0.0 to 0.3 stops the server from starting.
+
+| Property      | `ovsx.scanning.similarity.skip-if-publisher-verified`
+|---------------|------------------------------------------------------
+| Type          | boolean
+| Default       | `false`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Whether verified publishers skip the check.
+
+| Property      | `ovsx.scanning.similarity.only-protect-verified-names`
+|---------------|-------------------------------------------------------
+| Type          | boolean
+| Default       | `false`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Whether names are compared only against extensions of verified publishers.
+
+| Property      | `ovsx.scanning.similarity.allow-similarity-to-own-names`
+|---------------|---------------------------------------------------------
+| Type          | boolean
+| Default       | `true`
+| Compatibility | Since 0.32.0, deprecated since 1.5.0
+
+Whether namespaces the publishing user is a member of are left out of the comparison.
+
 ## OAuth2
 
 The `ovsx.oauth2.attribute-names.[provider-name].*` configuration properties allow mapping a login provider's attributes to Open VSX user data. By default it provides an attribute name configuration for [GitHub](https://docs.github.com/en/free-pro-team@latest/developers/apps/building-oauth-apps). It is possible to configure attribute name mappings for multiple login providers. Make sure to also configure Spring Security using its `spring.security.oauth2.client.registration.[provider-name].*` and `spring.security.oauth2.client.provider.[provider-name].*` properties.

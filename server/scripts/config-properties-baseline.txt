@@ -51,11 +51,3 @@ undocumented ovsx.scanning.secret-detection.rules-path
 undocumented ovsx.scanning.secret-detection.suppression-markers
 undocumented ovsx.scanning.secret-detection.timeout-check-interval
 undocumented ovsx.scanning.secret-detection.timeout-seconds
-undocumented ovsx.scanning.similarity.allow-similarity-to-own-names
-undocumented ovsx.scanning.similarity.enabled
-undocumented ovsx.scanning.similarity.enforced
-undocumented ovsx.scanning.similarity.only-check-new-extensions
-undocumented ovsx.scanning.similarity.only-protect-verified-names
-undocumented ovsx.scanning.similarity.required
-undocumented ovsx.scanning.similarity.similarity-threshold
-undocumented ovsx.scanning.similarity.skip-if-publisher-verified

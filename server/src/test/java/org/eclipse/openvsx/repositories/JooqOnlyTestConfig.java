@@ -22,6 +22,8 @@ import org.springframework.boot.transaction.autoconfigure.TransactionAutoConfigu
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 
+import org.eclipse.openvsx.FlywayConfig;
+
 /**
  * A {@code @SpringBootTest(classes = ...)} root for tests of the jOOQ-based repository classes
  * ({@link ExtensionVersionJooqRepository}, {@link ExtensionJooqRepository}) - plain {@code @Component}s
@@ -48,6 +50,15 @@ import org.springframework.context.annotation.Import;
     }
 )
 @EntityScan("org.eclipse.openvsx.entities")
-@Import({ ExtensionVersionJooqRepository.class, ExtensionJooqRepository.class, UserDataJooqRepository.class })
+@Import(
+    {
+        FlywayConfig.class,
+        ExtensionVersionJooqRepository.class,
+        ExtensionJooqRepository.class,
+        UserDataJooqRepository.class,
+        NameSimilarityJooqRepository.class,
+        TrustedPublisherJooqRepository.class
+    }
+)
 public class JooqOnlyTestConfig {
 }

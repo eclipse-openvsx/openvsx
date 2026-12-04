@@ -103,6 +103,7 @@ public class RepositoryService {
     private final ScanCheckResultRepository scanCheckResultRepo;
     private final UserDataJooqRepository userDataJooqRepo;
     private final TrustedPublisherRepository trustedPublisherRepo;
+    private final TrustedPublisherJooqRepository trustedPublisherJooqRepo;
     private final PublisherAgreementEventRepository publisherAgreementEventRepo;
 
     public RepositoryService(
@@ -136,6 +137,7 @@ public class RepositoryService {
             ScanCheckResultRepository scanCheckResultRepo,
             UserDataJooqRepository userDataJooqRepo,
             TrustedPublisherRepository trustedPublisherRepo,
+            TrustedPublisherJooqRepository trustedPublisherJooqRepo,
             PublisherAgreementEventRepository publisherAgreementEventRepo
     ) {
         this.namespaceRepo = namespaceRepo;
@@ -168,6 +170,7 @@ public class RepositoryService {
         this.scanCheckResultRepo = scanCheckResultRepo;
         this.userDataJooqRepo = userDataJooqRepo;
         this.trustedPublisherRepo = trustedPublisherRepo;
+        this.trustedPublisherJooqRepo = trustedPublisherJooqRepo;
         this.publisherAgreementEventRepo = publisherAgreementEventRepo;
     }
 
@@ -202,6 +205,24 @@ public class RepositoryService {
 
     public TrustedPublisher findTrustedPublisher(long id) {
         return trustedPublisherRepo.findById(id);
+    }
+
+    public Page<Long> searchTrustedPublisherIds(
+            TrustedPublisherJooqRepository.Filter filter,
+            LocalDateTime now,
+            Pageable pageable
+    ) {
+        return trustedPublisherJooqRepo.findIds(filter, now, pageable);
+    }
+
+    public List<TrustedPublisher> findTrustedPublishers(Collection<Long> ids) {
+        return trustedPublisherRepo.findByIdIn(ids);
+    }
+
+    public Map<String, TrustedPublisherJooqRepository.StatusCounts> countTrustedPublishersByProvider(
+            LocalDateTime now
+    ) {
+        return trustedPublisherJooqRepo.countByProvider(now);
     }
 
     public int deleteExpiredPendingTrustedPublishers(LocalDateTime timestamp) {
@@ -398,6 +419,10 @@ public class RepositoryService {
 
     public Streamable<ExtensionVersion> findDependenciesReference(Extension extension) {
         return extensionVersionRepo.findByDependencies(NamingUtil.toExtensionId(extension));
+    }
+
+    public Streamable<ExtensionVersion> findNotRemovedDependenciesReference(Extension extension) {
+        return extensionVersionRepo.findNotRemovedByDependencies(NamingUtil.toExtensionId(extension));
     }
 
     public Streamable<Extension> findExtensions(UserData user) {

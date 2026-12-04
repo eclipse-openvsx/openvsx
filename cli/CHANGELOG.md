@@ -2,6 +2,21 @@
 
 This change log covers only the command line interface (CLI) of Open VSX.
 
+## [next] (unreleased)
+
+### Fixed
+
+- `publish` to several targets or packages shows its prompts one at a time, offering the license once per package and asking for the token once per namespace, instead of opening a prompt for each target on the same terminal (#2434)
+- Stored personal access tokens are kept per registry host, so the same namespace on two registries no longer shares one token; tokens stored by earlier versions are only used for open-vsx.org (#2450)
+- Accepting the offered MIT license keeps the indentation, line endings and trailing newline of `package.json` instead of rewriting it with 4 spaces, LF line endings and no final newline (#2459, #2464)
+- `get -v <range>` downloads the highest version that satisfies the range instead of the first match in the registry's version list, which could be an older pre-release (#2468)
+- `get` rejects a file name from the registry that is not a plain name (such as `..%2F` or `..\`), instead of writing the download or metadata outside the output directory (#2474)
+- `get -v` finds versions older than the 100 newest an extension lists in its metadata, instead of failing with "no published version matching" (#2472)
+- `verify` checks a platform-specific package against the signature of the target recorded in its `extension.vsixmanifest` when `-t` is omitted, instead of reporting a genuine package as possibly tampered with (#2481)
+- `verify` checks versions older than the 100 newest an extension lists in its metadata, instead of failing with "has no published version" (#2483)
+- `publish` given both a package file and `-i` exits with status 1 instead of 0, so scripts and CI see the failure; its usage and that of an unknown command go to stderr instead of stdout (#2485)
+- `show` counts every version it leaves out of the history table, instead of only those in the first 100 version/platform entries, which under-reported extensions with long histories (#2489)
+
 ## [1.4.0] - 2026-11-09
 
 ### Added

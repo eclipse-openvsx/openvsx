@@ -13,12 +13,13 @@
 
 import * as crypto from 'crypto';
 import * as fs from 'fs';
-import { Registry, Extension } from './registry';
+import { Registry } from './registry';
 import { addEnvOptions, getTempFilePath } from './util';
 import { readVSIXPackage, readZip } from './zip';
 import { VerifyOptions } from './verify-options';
 
 const SIGNATURE_ENTRY = '.signature.sig';
+const VSIX_MANIFEST_ENTRY = 'extension.vsixmanifest';
 
 /**
  * Verifies a downloaded .vsix package's signature against the registry's public key, the same way
@@ -34,12 +35,12 @@ export async function verify(options: VerifyOptions): Promise<void> {
     const namespace = manifest.publisher;
     const extensionName = manifest.name;
 
-    const latest = await registry.getMetadata(namespace, extensionName, options.target);
-    if (latest.error) {
-        throw new Error(latest.error);
+    const target = options.target ?? await readTargetPlatform(options.packagePath);
+    const extension = await registry.getMetadata(namespace, extensionName, target, manifest.version);
+    if (extension.error) {
+        throw new Error(extension.error);
     }
 
-    const extension = await resolveVersion(registry, latest, manifest.version);
     const description = `${namespace}.${extensionName} v${extension.version}`;
 
     const signatureUrl = extension.files.signature;
@@ -66,19 +67,10 @@ export async function verify(options: VerifyOptions): Promise<void> {
     console.log(`✅  This package is identical to ${description} as published to ${registry.url}.`);
 }
 
-/**
- * `registry.getMetadata` always returns the latest version. Follow `allVersions` to the exact
- * version recorded in the package's own manifest when it differs.
- */
-async function resolveVersion(registry: Registry, extension: Extension, version: string): Promise<Extension> {
-    if (extension.version === version) {
-        return extension;
-    }
-    const versionUrl = extension.allVersions[version];
-    if (!versionUrl) {
-        throw new Error(`${extension.namespace}.${extension.name} has no published version '${version}'.`);
-    }
-    return registry.getJson(new URL(versionUrl));
+async function readTargetPlatform(packagePath: string): Promise<string | undefined> {
+    const entries = await readZip(packagePath, name => name === VSIX_MANIFEST_ENTRY);
+    const vsixManifest = entries.get(VSIX_MANIFEST_ENTRY)?.toString('utf-8');
+    return vsixManifest?.match(/<Identity\b[^>]*\bTargetPlatform="([^"]+)"/)?.[1];
 }
 
 async function downloadSignature(registry: Registry, url: string): Promise<Buffer> {

@@ -21,12 +21,14 @@ import BuildIcon from '@mui/icons-material/Build';
 import CategoryIcon from '@mui/icons-material/Category';
 import ExtensionSharpIcon from '@mui/icons-material/ExtensionSharp';
 import FactCheckIcon from '@mui/icons-material/FactCheck';
+import FindReplaceIcon from '@mui/icons-material/FindReplace';
 import InsightsIcon from '@mui/icons-material/Insights';
 import ManageSearchIcon from '@mui/icons-material/ManageSearch';
 import SearchIcon from '@mui/icons-material/Search';
 import StorageIcon from '@mui/icons-material/Storage';
 import StraightenIcon from '@mui/icons-material/Straighten';
 import TroubleshootIcon from '@mui/icons-material/Troubleshoot';
+import VerifiedIcon from '@mui/icons-material/Verified';
 import HistoryIcon from '@mui/icons-material/History';
 import PersonIcon from '@mui/icons-material/Person';
 import SecurityIcon from '@mui/icons-material/Security';
@@ -61,6 +63,10 @@ const SearchExplainAdmin = lazy(() =>
     import('./search-explain/search-explain').then(m => ({ default: m.SearchExplainAdmin }))
 );
 const StatisticsAdmin = lazy(() => import('./statistics/statistics').then(m => ({ default: m.StatisticsAdmin })));
+const NameSquatting = lazy(() => import('./name-squatting/name-squatting').then(m => ({ default: m.NameSquatting })));
+const TrustedPublishersAdmin = lazy(() =>
+    import('./trusted-publishers/trusted-publishers').then(m => ({ default: m.TrustedPublishersAdmin }))
+);
 const AccessControl = lazy(() => import('./access-control/access-control').then(m => ({ default: m.AccessControl })));
 
 const navConfig: NavEntry[] = [
@@ -90,11 +96,25 @@ const navConfig: NavEntry[] = [
                 permission: 'manage_publishers'
             },
             {
+                path: AdminDashboardRoutes.TRUSTED_PUBLISHERS,
+                name: 'Trusted publishers',
+                icon: <VerifiedIcon />,
+                description: 'Browse the workflows registered to publish without an access token',
+                permission: 'manage_publishers'
+            },
+            {
                 path: AdminDashboardRoutes.SCANS_ADMIN,
                 name: 'Scans',
                 icon: <SecurityIcon />,
                 description: 'View security scan results and manage quarantined extensions',
                 permission: 'manage_scans'
+            },
+            {
+                path: AdminDashboardRoutes.NAME_SQUATTING,
+                name: 'Name Squatting',
+                icon: <FindReplaceIcon />,
+                description: "Review extensions whose names resemble another namespace's, and allow or delete them",
+                permission: 'manage_extensions'
             },
             {
                 path: AdminDashboardRoutes.SIZE_OVERRIDES,
@@ -413,6 +433,14 @@ export const AdminDashboard: FunctionComponent<AdminDashboardProps> = props => {
                                         }
                                     />
                                     <Route
+                                        path='/trusted-publishers'
+                                        element={
+                                            <Guard user={user} permission='manage_publishers'>
+                                                <TrustedPublishersAdmin />
+                                            </Guard>
+                                        }
+                                    />
+                                    <Route
                                         path='/scans'
                                         element={
                                             <Guard user={user} permission='manage_scans'>
@@ -501,6 +529,14 @@ export const AdminDashboard: FunctionComponent<AdminDashboardProps> = props => {
                                         element={
                                             <Guard user={user} permission='manage_search_index'>
                                                 <SearchExplainAdmin />
+                                            </Guard>
+                                        }
+                                    />
+                                    <Route
+                                        path='/name-squatting'
+                                        element={
+                                            <Guard user={user} permission='manage_extensions'>
+                                                <NameSquatting />
                                             </Guard>
                                         }
                                     />

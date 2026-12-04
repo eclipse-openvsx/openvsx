@@ -43,6 +43,10 @@ import {
     FileDecisionDeleteResponse,
     SizeOverride,
     SizeOverrideList,
+    NameSquattingAllowlist,
+    NameSquattingAllowRequest,
+    NameSquattingCollisions,
+    NameSquattingCursor,
     LogPageableList,
     Settings,
     SiteSettings,
@@ -51,6 +55,9 @@ import {
     TrustedPublisherList,
     TrustedPublisherRequest,
     TrustedPublisherStatus,
+    TrustedPublisherSearchParams,
+    TrustedPublisherSearchResult,
+    AdminTrustedPublishing,
     ConsistencyCheckList,
     ConsistencyFindingList,
     SearchExplain,
@@ -600,6 +607,13 @@ export interface AdminService {
     ): Promise<Readonly<UserSearchResult>>;
     getPermissions(signal: AbortSignal): Promise<Readonly<{ value: string; label: string }[]>>;
     updateUserAccess(provider: string, login: string, access: UserAccess): Promise<Readonly<SuccessResult>>;
+    /** Trusted publishers of the whole registry, a page at a time. */
+    getTrustedPublishers(
+        signal: AbortSignal,
+        params: TrustedPublisherSearchParams
+    ): Promise<Readonly<TrustedPublisherSearchResult>>;
+    /** How trusted publishing is set up: whether it is on, and each provider's state and registration counts. */
+    getTrustedPublishingOverview(signal: AbortSignal): Promise<Readonly<AdminTrustedPublishing>>;
     revokePublisherContributions(provider: string, login: string): Promise<Readonly<SuccessResult>>;
     reinstatePublisherAgreement(provider: string, login: string): Promise<Readonly<SuccessResult>>;
     revokeAccessTokens(provider: string, login: string): Promise<Readonly<SuccessResult>>;
@@ -663,6 +677,19 @@ export interface AdminService {
     createSizeOverride(override: SizeOverride): Promise<Readonly<SizeOverride>>;
     updateSizeOverride(id: number, override: SizeOverride): Promise<Readonly<SizeOverride>>;
     deleteSizeOverride(id: number): Promise<Readonly<SuccessResult>>;
+    /** Looks the name squatting candidates up again, `size` at a time from `cursor`; the page's `next` continues. */
+    getNameSquattingCollisions(
+        signal: AbortSignal,
+        cursor: NameSquattingCursor,
+        size: number
+    ): Promise<Readonly<NameSquattingCollisions>>;
+    getNameSquattingAllowlist(
+        signal: AbortSignal,
+        page: number,
+        size: number
+    ): Promise<Readonly<NameSquattingAllowlist>>;
+    allowNameSquattingPair(request: NameSquattingAllowRequest): Promise<Readonly<SuccessResult>>;
+    removeNameSquattingAllow(id: number): Promise<Readonly<SuccessResult>>;
     getLogs(signal: AbortSignal, page?: number, size?: number, period?: string): Promise<Readonly<LogPageableList>>;
     getSettings(signal: AbortSignal): Promise<Readonly<Settings>>;
     updateSettings(settings: Partial<Settings>): Promise<Readonly<Settings>>;
@@ -851,6 +878,35 @@ export class AdminServiceImpl implements AdminService {
             signal,
             credentials: true,
             endpoint: createAbsoluteURL([this.registry.serverUrl, 'admin', 'api', 'permissions'])
+        });
+    }
+
+    async getTrustedPublishers(
+        signal: AbortSignal,
+        params: TrustedPublisherSearchParams
+    ): Promise<Readonly<TrustedPublisherSearchResult>> {
+        const query = [
+            { key: 'namespace', value: params.namespace },
+            { key: 'extension', value: params.extension },
+            { key: 'repository', value: params.repository },
+            { key: 'provider', value: params.provider },
+            { key: 'status', value: params.status },
+            { key: 'sort', value: params.sort },
+            { key: 'page', value: params.page },
+            { key: 'size', value: params.size }
+        ];
+        return sendRequest({
+            signal,
+            credentials: true,
+            endpoint: createAbsoluteURL([this.registry.serverUrl, 'admin', 'trusted-publishers'], query)
+        });
+    }
+
+    async getTrustedPublishingOverview(signal: AbortSignal): Promise<Readonly<AdminTrustedPublishing>> {
+        return sendRequest({
+            signal,
+            credentials: true,
+            endpoint: createAbsoluteURL([this.registry.serverUrl, 'admin', 'trusted-publishers', 'overview'])
         });
     }
 
@@ -1188,6 +1244,72 @@ export class AdminServiceImpl implements AdminService {
             method: 'DELETE',
             credentials: true,
             endpoint: createAbsoluteURL([this.registry.serverUrl, 'admin', 'size-overrides', String(id)]),
+            headers
+        });
+    }
+
+    async getNameSquattingCollisions(
+        signal: AbortSignal,
+        cursor: NameSquattingCursor,
+        size: number
+    ): Promise<Readonly<NameSquattingCollisions>> {
+        // addQuery leaves out the fields the cursor does not have
+        const query = [
+            { key: 'flaggedBefore', value: cursor.flaggedBefore },
+            { key: 'flaggedBeforeScanId', value: cursor.flaggedBeforeScanId },
+            { key: 'afterId', value: cursor.afterId },
+            { key: 'size', value: size }
+        ];
+        return sendRequest({
+            signal,
+            credentials: true,
+            endpoint: createAbsoluteURL([this.registry.serverUrl, 'admin', 'name-squatting', 'collisions'], query)
+        });
+    }
+
+    async getNameSquattingAllowlist(
+        signal: AbortSignal,
+        page: number,
+        size: number
+    ): Promise<Readonly<NameSquattingAllowlist>> {
+        return sendRequest({
+            signal,
+            credentials: true,
+            endpoint: createAbsoluteURL(
+                [this.registry.serverUrl, 'admin', 'name-squatting', 'allowlist'],
+                [
+                    { key: 'page', value: page },
+                    { key: 'size', value: size }
+                ]
+            )
+        });
+    }
+
+    async allowNameSquattingPair(request: NameSquattingAllowRequest): Promise<Readonly<SuccessResult>> {
+        const csrfToken = await this.registry.getCsrfToken();
+        const headers: Record<string, string> = {
+            'Content-Type': 'application/json;charset=UTF-8'
+        };
+        headers[csrfToken.header] = csrfToken.value;
+        return sendRequest({
+            method: 'POST',
+            payload: request,
+            credentials: true,
+            endpoint: createAbsoluteURL([this.registry.serverUrl, 'admin', 'name-squatting', 'allowlist']),
+            headers
+        });
+    }
+
+    async removeNameSquattingAllow(id: number): Promise<Readonly<SuccessResult>> {
+        const csrfToken = await this.registry.getCsrfToken();
+        const headers: Record<string, string> = {
+            'Content-Type': 'application/json;charset=UTF-8'
+        };
+        headers[csrfToken.header] = csrfToken.value;
+        return sendRequest({
+            method: 'DELETE',
+            credentials: true,
+            endpoint: createAbsoluteURL([this.registry.serverUrl, 'admin', 'name-squatting', 'allowlist', String(id)]),
             headers
         });
     }

@@ -388,6 +388,74 @@ export interface TrustedPublisher {
     registrationCodeExpiry?: TimestampString;
 }
 
+/** A trusted publisher as the admin dashboard lists it; it never carries the registration code. */
+export interface AdminTrustedPublisher {
+    id: number;
+    namespace: string;
+    extension: string;
+    provider: string;
+    // absent once the provider is no longer configured
+    providerName?: string;
+    // an inactive provider's registrations cannot publish and are hidden from the namespace owners
+    providerActive: boolean;
+    registration: { [key: string]: string };
+    createdBy: UserData;
+    createdTimestamp: TimestampString;
+    pending: boolean;
+    registrationCodeExpiry?: TimestampString;
+}
+
+export interface TrustedPublisherSearchResult {
+    content: AdminTrustedPublisher[];
+    page: {
+        size: number;
+        number: number;
+        totalElements: number;
+        totalPages: number;
+    };
+}
+
+export interface TrustedPublisherSearchParams {
+    // text filters match anywhere in the value, case-insensitively
+    namespace?: string;
+    extension?: string;
+    // a registration value, or its owner/repo or namespace/project path
+    repository?: string;
+    provider?: string;
+    status?: 'active' | 'pending' | 'expired';
+    // server-side order, e.g. 'extension,asc'; newest first when omitted
+    sort?: string;
+    page: number;
+    size: number;
+}
+
+/**
+ * How a trusted publishing provider stands in the instance configuration: `active` is configured and listed
+ * as active, `inactive` configured only, `unconfigured` listed as active without a definition (so unusable),
+ * and `removed` neither, known only from its registrations.
+ */
+export type TrustedPublishingProviderState = 'active' | 'inactive' | 'unconfigured' | 'removed';
+
+/** A provider with its registration counts; name, URL and issuer are absent when it is not configured. */
+export interface AdminTrustedPublishingProvider {
+    id: string;
+    name?: string;
+    url?: string;
+    issuer?: string;
+    state: TrustedPublishingProviderState;
+    active: number;
+    pending: number;
+    expired: number;
+}
+
+/** The trusted publishing setup of the instance; while not `enabled`, no provider accepts publish requests. */
+export interface AdminTrustedPublishing {
+    enabled: boolean;
+    audience?: string;
+    tokenLifetimeSeconds: number;
+    providers: AdminTrustedPublishingProvider[];
+}
+
 export interface TrustedPublisherList {
     trustedPublishers: TrustedPublisher[];
     // extensions a trusted publisher can still be registered for: active, and not registered yet
@@ -601,6 +669,103 @@ export interface SizeOverrideList {
     sizeOverrides: SizeOverride[];
     /** Read-only: neither a size override nor the registry-wide default can be raised past this ceiling. */
     maxOverrideSize: number;
+}
+
+/** An extension as the name squatting dashboard shows it. */
+export interface NameSquattingExtension {
+    namespace: string;
+    name: string;
+    /** A display name of one of its active versions. */
+    displayName?: string;
+    downloadCount: number;
+    /** UTC timestamp of its first publication. */
+    publishedDate?: string;
+    activeVersionCount: number;
+    active: boolean;
+}
+
+export type NameSquattingField = 'NAME' | 'DISPLAY_NAME';
+
+/** How a look-alike's name compares with the extension published first. */
+export interface NameSquattingMatch {
+    field: NameSquattingField;
+    /** The value of the extension published first. */
+    value: string;
+    lookalikeValue: string;
+    /** Trigram similarity, from 0 to 1. */
+    similarity: number;
+    /** Equal ignoring case and surrounding whitespace; a similarity of 1 alone does not imply it. */
+    exact: boolean;
+}
+
+export interface NameSquattingLookalike {
+    extension: NameSquattingExtension;
+    /** Closest first. */
+    matches: NameSquattingMatch[];
+    /** Trigram similarity of the two namespace names, from 0 to 1. */
+    namespaceSimilarity: number;
+    /** UTC timestamp of the latest flag of either extension, absent for a display name only shared. */
+    flaggedAt?: string;
+}
+
+/** An extension and the later extensions that resemble it. */
+export interface NameSquattingGroup {
+    anchor: NameSquattingExtension;
+    lookalikes: NameSquattingLookalike[];
+}
+
+/** Where a page of collisions ended; pass it back unchanged to load the next one. */
+export interface NameSquattingCursor {
+    /** When the last flagged extension listed was flagged, absent on the first page. */
+    flaggedBefore?: string;
+    /** The scan that flagged the last flagged extension listed, absent on the first page. */
+    flaggedBeforeScanId?: number;
+    /** The last extension listed for sharing a display name, absent until the flagged ones run out. */
+    afterId?: number;
+}
+
+export interface NameSquattingCollisions {
+    groups: NameSquattingGroup[];
+    next: NameSquattingCursor;
+    hasMore: boolean;
+}
+
+export interface NameSquattingAllowRequest {
+    namespace: string;
+    extension: string;
+    otherNamespace: string;
+    otherExtension: string;
+    reason?: string;
+}
+
+/** A pair an admin allowed. */
+export interface NameSquattingAllow {
+    id: number;
+    other: NameSquattingExtension;
+    field: NameSquattingField | 'NAMESPACE';
+    similarity: number;
+    /** The allowed extension's value when it was allowed. */
+    value: string;
+    /** The other extension's value when it was allowed. */
+    otherValue: string;
+    /** Whether either value has changed since. */
+    renamed: boolean;
+    reason?: string;
+    /** Login name of the admin, absent once that user is gone. */
+    decidedBy?: string;
+    decidedAt: string;
+}
+
+/** An allowed extension and the pairs it was allowed in. */
+export interface NameSquattingAllowlistGroup {
+    extension: NameSquattingExtension;
+    allows: NameSquattingAllow[];
+}
+
+export interface NameSquattingAllowlist {
+    groups: NameSquattingAllowlistGroup[];
+    page: number;
+    hasMore: boolean;
 }
 
 export interface Log {
