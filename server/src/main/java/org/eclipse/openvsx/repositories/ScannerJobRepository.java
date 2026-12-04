@@ -88,7 +88,7 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
      * Returns 1 if claimed, 0 if the job was already claimed by another worker.
      * The WHERE status='QUEUED' guard prevents double-processing across pods.
      */
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'PROCESSING', j.recoveryInProgress = false, "
@@ -101,7 +101,7 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
      * Returns 1 if marked, 0 if the job is gone, already terminal (e.g. failed by the timeout watchdog),
      * or was reset or resubmitted since that submission.
      */
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'COMPLETE', j.errorMessage = null, j.pollLeaseUntil = null, "
@@ -118,7 +118,7 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
      * Atomically mark a sync job COMPLETE while it is still PROCESSING.
      * Returns 0 if the job is gone or moved on meanwhile (e.g. failed by the timeout watchdog).
      */
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'COMPLETE', j.errorMessage = null, j.pollLeaseUntil = null, "
@@ -127,15 +127,15 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     int markSyncComplete(@Param("id") long id, @Param("now") LocalDateTime now);
 
     /**
-     * Atomically mark a job SUBMITTED to an external scanner while it is still PROCESSING.
-     * Returns 0 if the job is gone or moved on meanwhile.
+     * Atomically mark a job SUBMITTED to an external scanner while it is still PROCESSING and unsubmitted.
+     * Returns 0 if the job is gone, moved on, or was already submitted by another invocation.
      */
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'SUBMITTED', j.externalJobId = :externalJobId, "
                 + "j.fileHashesJson = :fileHashesJson, j.updatedAt = :now "
-                + "WHERE j.id = :id AND j.status = 'PROCESSING'"
+                + "WHERE j.id = :id AND j.status = 'PROCESSING' AND j.externalJobId IS NULL"
     )
     int markSubmitted(
             @Param("id") long id,
@@ -148,7 +148,7 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
      * Atomically mark a job FAILED while it is still in one of the statuses the caller observed.
      * Returns 0 if the job is gone or moved on meanwhile.
      */
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'FAILED', j.errorMessage = :errorMessage, j.pollLeaseUntil = null, "
@@ -165,7 +165,7 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
      * Atomically fail a polled job while it still belongs to the given submission.
      * Returns 0 if the job is gone, terminal, or was reset or resubmitted meanwhile.
      */
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'FAILED', j.errorMessage = :errorMessage, j.pollLeaseUntil = null, "
@@ -180,11 +180,27 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     );
 
     /**
+     * Atomically mark a job FAILED while it is still PROCESSING and not yet submitted to an external scanner.
+     * Returns 0 if the job is gone, moved on, or is being polled for a submission.
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.status = 'FAILED', j.errorMessage = :errorMessage, j.pollLeaseUntil = null, "
+                + "j.updatedAt = :now WHERE j.id = :id AND j.status = 'PROCESSING' AND j.externalJobId IS NULL"
+    )
+    int markFailedBeforeSubmission(
+            @Param("id") long id,
+            @Param("errorMessage") String errorMessage,
+            @Param("now") LocalDateTime now
+    );
+
+    /**
      * Atomically record another poll of a job while it still belongs to the given submission.
      * Leaves updatedAt alone, since it holds the submission time used for timeouts.
      * Returns 0 if the job is gone, terminal, or was reset or resubmitted meanwhile.
      */
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'PROCESSING', j.pollAttempts = :pollAttempts, "
@@ -201,7 +217,7 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     /**
      * Clear a job's poll lease. Touches no other column, so it cannot undo a concurrent status change.
      */
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query("UPDATE ScannerJob j SET j.pollLeaseUntil = null WHERE j.id = :id")
     int clearPollLease(@Param("id") long id);
@@ -209,7 +225,7 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     /**
      * Atomically mark a job REMOVED while it is still in one of the statuses the caller observed.
      */
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'REMOVED', j.errorMessage = :errorMessage, j.updatedAt = :now "
@@ -225,7 +241,7 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     /**
      * Atomically move a sync job left PROCESSING (e.g. by a restart) back to QUEUED.
      */
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'QUEUED', j.recoveryInProgress = false, j.updatedAt = :now "
@@ -236,7 +252,7 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     /**
      * Atomically flag a QUEUED job as being recovered, unless another recovery already flagged it.
      */
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.recoveryInProgress = true, j.updatedAt = :now "
@@ -247,7 +263,7 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     /**
      * Atomically reset a job for an admin retry while it is still in one of the statuses the caller observed.
      */
-    @Modifying
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'QUEUED', j.errorMessage = null, j.externalJobId = null, "
@@ -277,19 +293,6 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
      * Used by the recovery service to find jobs stuck in QUEUED status.
      */
     List<ScannerJob> findByStatusAndCreatedAtBefore(ScannerJob.JobStatus status, LocalDateTime threshold);
-
-    /**
-     * Find scan jobs by status that were created before a certain time
-     * and are not currently being recovered.
-     *
-     * Used by recovery monitor to find stuck QUEUED jobs.
-     * The recoveryInProgress flag prevents duplicate recovery attempts
-     * when multiple pods are running.
-     */
-    List<ScannerJob> findByStatusAndCreatedAtBeforeAndRecoveryInProgressFalse(
-            ScannerJob.JobStatus status,
-            LocalDateTime threshold
-    );
 
     /**
      * Delete all scan jobs for a specific extension version.

@@ -196,6 +196,34 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
         assertEquals("PROCESSING", statusOf(job));
     }
 
+    @Test
+    void duplicateInvocation_cannotTakeOverOrFailAPolledJob() {
+        var job = persistJob(ScannerJob.JobStatus.PROCESSING);
+
+        assertEquals(0, jobs.markSubmitted(job.getId(), "ext-2", null, NOW));
+        assertEquals(0, jobs.markFailedBeforeSubmission(job.getId(), "boom", NOW));
+        assertEquals("PROCESSING", statusOf(job));
+        assertEquals(
+                EXTERNAL_ID,
+                jdbc.queryForObject(
+                        "SELECT external_job_id FROM scan_job WHERE id = ?",
+                        String.class,
+                        job.getId()));
+    }
+
+    @Test
+    void readAfterAStatusUpdate_inTheSameTransaction_seesTheNewStatus() {
+        var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+
+        var seen = new TransactionTemplate(txManager).execute(tx -> {
+            jobs.findById(job.getId()).orElseThrow();
+            failFrom(job, ScannerJob.JobStatus.PROCESSING);
+            return jobs.findByScanId(job.getScanId()).get(0).getStatus();
+        });
+
+        assertEquals(ScannerJob.JobStatus.FAILED, seen);
+    }
+
     // ---- polling, recovery and admin retry ----
 
     @Test
