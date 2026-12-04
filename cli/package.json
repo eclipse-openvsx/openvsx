@@ -58,11 +58,11 @@
         "@types/semver": "^7.5.8",
         "@types/yauzl-promise": "^4",
         "@types/yazl": "^3.3.1",
-        "@typescript-eslint/eslint-plugin": "^8.15.0",
-        "@typescript-eslint/parser": "^8.15.0",
+        "@typescript-eslint/eslint-plugin": "^8.74.0",
+        "@typescript-eslint/parser": "^8.74.0",
         "eslint": "^9.15.0",
         "limiter": "^2.1.0",
-        "rimraf": "^6.0.1",
+        "rimraf": "^6.1.4",
         "typescript": "^5.6.3",
         "vite": "^8.3.5",
         "vitest": "^5.0.3",
@@ -81,6 +81,7 @@
     },
     "resolutions": {
         "@azure/msal-node": "^7.1.1",
+        "minimatch@npm:^10.2.6": "^11.0.8",
         "node-gyp": "link:./.yarn/stubs/node-gyp"
     },
     "packageManager": "yarn@4.18.1"
