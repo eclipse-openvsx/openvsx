@@ -17,11 +17,14 @@ import java.util.List;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpEntity;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
+import org.eclipse.openvsx.adapter.ExtensionQueryParam;
 import org.eclipse.openvsx.adapter.ExtensionQueryResult;
 import org.eclipse.openvsx.entities.Extension;
 import org.eclipse.openvsx.entities.ExtensionVersion;
@@ -30,6 +33,7 @@ import org.eclipse.openvsx.repositories.RepositoryService;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.any;
@@ -64,8 +68,8 @@ class NamespaceOwnershipCheckScannerTest {
     private static final ExtensionQueryResult NAMESPACE_MATCH_DIFFERENT_CASE = searchResult(extensionOf("ACME"));
 
     /**
-     * A search result that only contains extensions from other publishers - simulating a loose,
-     * merely-relevant search hit that must NOT be mistaken for the "acme" namespace existing.
+     * A result that only contains extensions from other publishers, as a gallery that ignores the
+     * publisher filter returns it; it must NOT be mistaken for the "acme" namespace being free.
      */
     private static final ExtensionQueryResult UNRELATED_PUBLISHERS = searchResult(extensionOf("acme-tools"));
 
@@ -160,14 +164,43 @@ class NamespaceOwnershipCheckScannerTest {
     }
 
     @Test
-    void startScan_isClean_whenSearchHitsAreFromUnrelatedPublishers() throws Exception {
-        // The upstream search is loose (free text), so it may return extensions that merely mention
-        // the namespace name without actually being published under it - those must not count.
+    void startScan_queriesThePublisherByExactName() throws Exception {
+        // a free-text search ranks the publisher among loosely related extensions, where it can drop
+        // out of the first page
+        var extVersion = extensionVersion();
+        when(entityManager.find(ExtensionVersion.class, 1L)).thenReturn(extVersion);
+        when(restTemplate.postForObject(anyString(), any(), any())).thenReturn(EMPTY);
+
+        newScanner(true, true).startScan(new Scanner.Command(1L, "scan-1"));
+
+        var request = ArgumentCaptor.forClass(HttpEntity.class);
+        verify(restTemplate).postForObject(anyString(), request.capture(), any());
+        var query = (ExtensionQueryParam) request.getValue().getBody();
+        assertNotNull(query);
+        var criteria = query.filters().getFirst().criteria();
+        assertTrue(criteria.contains(new ExtensionQueryParam.Criterion(18, "acme")));
+        assertTrue(
+                criteria.stream().noneMatch(c -> c.filterType() == ExtensionQueryParam.Criterion.FILTER_SEARCH_TEXT));
+    }
+
+    @Test
+    void startScan_throws_whenEnforcedAndTheGalleryIgnoresThePublisherFilter() {
+        // results from other publishers only can not answer the query: the gallery ignored the filter
         var extVersion = extensionVersion();
         when(entityManager.find(ExtensionVersion.class, 1L)).thenReturn(extVersion);
         when(restTemplate.postForObject(anyString(), any(), any())).thenReturn(UNRELATED_PUBLISHERS);
 
-        var invocation = (Scanner.Invocation.Completed) newScanner(true, true)
+        assertThrows(ScannerException.class, () -> newScanner(true, true).startScan(new Scanner.Command(1L, "scan-1")));
+        verify(repositories, never()).isVerified(any(Namespace.class));
+    }
+
+    @Test
+    void startScan_isClean_whenNotEnforcedAndTheGalleryIgnoresThePublisherFilter() throws Exception {
+        var extVersion = extensionVersion();
+        when(entityManager.find(ExtensionVersion.class, 1L)).thenReturn(extVersion);
+        when(restTemplate.postForObject(anyString(), any(), any())).thenReturn(UNRELATED_PUBLISHERS);
+
+        var invocation = (Scanner.Invocation.Completed) newScanner(false, true)
                 .startScan(new Scanner.Command(1L, "scan-1"));
 
         assertTrue(invocation.result().isClean());
