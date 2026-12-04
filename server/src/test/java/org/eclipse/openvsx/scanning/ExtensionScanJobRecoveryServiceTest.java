@@ -31,6 +31,8 @@ import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.util.Streamable;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import org.eclipse.openvsx.AbstractPostgresContainerTest;
 import org.eclipse.openvsx.ExtensionService;
@@ -182,6 +184,33 @@ class ExtensionScanJobRecoveryServiceTest extends AbstractPostgresContainerTest 
         service.recoverOnStartup();
 
         verify(service, never()).tryAcquireRecoveryLock();
+    }
+
+    @Test
+    void recoverOnStartup_enqueuesARequeuedJobOnlyAfterItsTransactionCommits() {
+        var service = Mockito.spy(newService(dsl));
+        when(scanService.isEnabled()).thenReturn(true);
+        doReturn(true).when(service).tryAcquireRecoveryLock();
+        when(repositories.findExtensionScansByStatus(ArgumentMatchers.any())).thenReturn(Streamable.empty());
+        var job = new ScannerJob();
+        job.setId(5);
+        job.setScanId("scan");
+        job.setScannerType("clamav");
+        job.setStatus(ScannerJob.JobStatus.PROCESSING);
+        when(scanJobRepository.findByStatusIn(any())).thenReturn(List.of(job));
+        when(scannerRegistry.getScanner("clamav")).thenReturn(Mockito.mock(Scanner.class));
+        when(scanJobRepository.requeueProcessing(eq(5L), any())).thenReturn(1);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.recoverOnStartup();
+            verifyNoInteractions(jobScheduler);
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(jobScheduler).enqueue(any(ScannerInvocationRequest.class));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     private ScannerJob timedOutJob() {

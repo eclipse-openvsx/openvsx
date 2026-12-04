@@ -448,6 +448,7 @@ class RepositoryServiceSmokeTest extends AbstractPostgresContainerTest {
                 () -> repositories.countFileDecisionsByDateRange("ALLOWED", NOW.minusYears(1), NOW.plusYears(1)),
                 // Extension threat methods
                 () -> repositories.saveExtensionThreat(threat),
+                () -> repositories.deleteExtensionThreatsOfJob(1L),
                 () -> repositories.findExtensionThreats(scan),
                 () -> repositories.findDistinctThreatScannerTypes(),
                 () -> repositories.findExtensionThreats(scan, "testType"),

@@ -341,6 +341,21 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
     }
 
     @Test
+    void adminRetry_dropsTheThreatsOfTheFailedAttempt() {
+        var job = persistJob(ScannerJob.JobStatus.PROCESSING);
+        assertNotNull(persistence.completeScannerJob(job, EXTERNAL_ID, threatIn("extension/main.js"), true, NOW));
+        // A job whose threats were left behind when it was failed, as the earlier race could do
+        jdbc.update("UPDATE scan_job SET status = 'FAILED' WHERE id = ?", job.getId());
+        var scan = em.find(ExtensionScan.class, Long.parseLong(job.getScanId()));
+        scan.setStatus(ScanStatus.ERRORED);
+
+        assertTrue(persistence.resetJobForRetry(scan, job));
+
+        assertEquals("QUEUED", statusOf(job));
+        assertEquals(0, threatCount(job));
+    }
+
+    @Test
     void startupRequeue_leavesAJobThatCompletedMeanwhile() {
         var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
         assertNotNull(persistence.completeScannerJob(job, null, threatIn("extension/main.js"), true, NOW));

@@ -18,6 +18,7 @@ import java.time.LocalDateTime;
 import org.jobrunr.jobs.annotations.Job;
 import org.jobrunr.jobs.lambdas.JobRequestHandler;
 import org.jobrunr.scheduling.JobRequestScheduler;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -101,7 +102,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
 
             // Phase 3: Handle based on status
             // Note: completeScannerJob() has REQUIRES_NEW, so the status and threats save in their own tx.
-            // Other updates are single entity saves (auto-commit).
+            // Other updates are single conditional updates.
             if (status == Scanner.PollStatus.COMPLETED) {
                 // Fetch results (another HTTP call)
                 Scanner.Result result = pollContext.scanner().fetchResults(pollContext.submission());
@@ -124,7 +125,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
 
     /**
      * Load job information needed for polling.
-     * Mostly read-only; edge case writes are single entity saves (auto-commit).
+     * Mostly read-only; edge case writes are single conditional updates.
      */
     private PollContext loadJobForPolling(long scanJobId) {
         // Load the scan job from database
@@ -197,10 +198,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
 
         switch (status) {
             case FAILED -> handleFailedStatus(job, scanner, submission);
-            case PROCESSING, SUBMITTED -> {
-                job.setErrorMessage(null);
-                handleProcessingStatus(job, scanner, submission);
-            }
+            case PROCESSING, SUBMITTED -> handleProcessingStatus(job, scanner, submission, null);
             case COMPLETED -> {
             } // Handled separately via saveCompletedResults
         }
@@ -268,8 +266,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
         }
 
         String message = "Poll failed: " + error.getMessage();
-        job.setErrorMessage(message.length() > 500 ? message.substring(0, 500) : message);
-        handleProcessingStatus(job, scanner, submission);
+        handleProcessingStatus(job, scanner, submission, message.length() > 500 ? message.substring(0, 500) : message);
     }
 
     /**
@@ -292,8 +289,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
         // Scanners can report a transient error and recover, so only a second consecutive one is final.
         if (!UNCONFIRMED_FAILURE.equals(job.getErrorMessage())) {
             logger.warn("Scan job {} reported an error status, confirming on next poll", job.getId());
-            job.setErrorMessage(UNCONFIRMED_FAILURE);
-            handleProcessingStatus(job, scanner, submission);
+            handleProcessingStatus(job, scanner, submission, UNCONFIRMED_FAILURE);
             return;
         }
 
@@ -342,17 +338,22 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
      * <p>
      * Uses scanner's poll config for interval, backoff, and max attempts.
      * Falls back to defaults if scanner has no poll config.
+     *
+     * @param errorMessage the job's error message after this poll, e.g. the unconfirmed failure marker
      */
-    private void handleProcessingStatus(ScannerJob job, Scanner scanner, Scanner.Submission submission) {
+    private void handleProcessingStatus(
+            ScannerJob job,
+            Scanner scanner,
+            Scanner.Submission submission,
+            @Nullable String errorMessage
+    ) {
         // Get poll config from scanner, or use default if not specified
         var pollConfig = scanner.getPollConfig();
         if (pollConfig == null) {
             pollConfig = RemoteScannerProperties.PollConfig.DEFAULT;
         }
 
-        // Increment poll attempts
-        job.incrementPollAttempts();
-        int attempts = job.getPollAttempts();
+        int attempts = job.getPollAttempts() + 1;
 
         // Check if we've exceeded max attempts
         int maxAttempts = pollConfig.getMaxAttempts();
@@ -372,7 +373,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
                 job.getId(),
                 submission.externalJobId(),
                 attempts,
-                job.getErrorMessage());
+                errorMessage);
         if (updated == 0) {
             logger.debug("Scan job {} finished or was resubmitted meanwhile, not polling again", job.getId());
             return;
