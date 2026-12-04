@@ -25,6 +25,7 @@ Releases up to and including v1.2.0 were backfilled from the GitHub release note
 - Namespace details are cached under one key whatever the case of the namespace name in the request, so a differently-cased URL no longer serves stale details after a member, details or logo change ([#2445](https://github.com/eclipse-openvsx/openvsx/issues/2445))
 - Deleting an extension is no longer refused because of removed versions of other extensions that depended on it ([#2441](https://github.com/eclipse-openvsx/openvsx/issues/2441))
 - The Redis cluster client refreshes its node list every 60 seconds, so the rate-limit, gitleaks rules and settings update subscribers reconnect after the cluster nodes change address instead of failing with "No reachable node in cluster" until restart
+- Tighten the validation of the zip structure of uploaded VSIX files
 
 ### Dependencies
 

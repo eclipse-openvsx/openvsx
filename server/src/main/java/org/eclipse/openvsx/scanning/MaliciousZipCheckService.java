@@ -12,8 +12,12 @@
  *****************************************************************************/
 package org.eclipse.openvsx.scanning;
 
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.zip.ZipFile;
@@ -34,6 +38,16 @@ public class MaliciousZipCheckService implements PublishCheck {
     private static final String DUPLICATE_ENTRIES_MESSAGE = "extension file contains duplicate zip entries after path normalization";
     private static final String UNSAFE_PATH_RULE = "UNSAFE_PATH_DETECTED";
     private static final String UNSAFE_PATH_MESSAGE = "extension file contains zip entries with a suspicious path";
+    private static final String AMBIGUOUS_DIRECTORY_RULE = "AMBIGUOUS_CENTRAL_DIRECTORY";
+    private static final String AMBIGUOUS_DIRECTORY_MESSAGE = "extension file contains an ambiguous zip central directory";
+
+    private static final int EOCD_SIG = 0x06054b50;
+    private static final int EOCD_LEN = 22;
+    private static final int MAX_COMMENT_LEN = 0xFFFF;
+    private static final int ZIP64_LOCATOR_SIG = 0x07064b50;
+    private static final int ZIP64_LOCATOR_LEN = 20;
+    private static final int ZIP64_EOCD_SIG = 0x06064b50;
+    private static final int ZIP64_EOCD_LEN = 56;
 
     @Override
     public String getCheckType() {
@@ -52,9 +66,11 @@ public class MaliciousZipCheckService implements PublishCheck {
 
     @Override
     public PublishCheck.Result check(Context context) {
-        try (var zipFile = new ZipFile(context.extensionFile().getPath().toFile())) {
+        var path = context.extensionFile().getPath();
+        try (var zipFile = new ZipFile(path.toFile())) {
             return checkForExtraFields(zipFile).and(checkForDuplicateEntries(zipFile))
-                    .and(checkForUnsafePaths(zipFile));
+                    .and(checkForUnsafePaths(zipFile))
+                    .and(checkCentralDirectory(path, zipFile.size()));
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to read extension zip file", e);
         }
@@ -96,5 +112,72 @@ public class MaliciousZipCheckService implements PublishCheck {
             }
         }
         return PublishCheck.Result.pass();
+    }
+
+    /**
+     * Rejects archives whose end records, ZIP64 record and central directory are not mutually consistent, since zip
+     * readers resolve such inconsistencies differently.
+     */
+    static PublishCheck.Result checkCentralDirectory(Path path, long expectedEntries) throws IOException {
+        var fail = PublishCheck.Result.fail(AMBIGUOUS_DIRECTORY_RULE, AMBIGUOUS_DIRECTORY_MESSAGE);
+        try (var channel = FileChannel.open(path)) {
+            var size = channel.size();
+            var tailLength = (int) Math.min(size, EOCD_LEN + MAX_COMMENT_LEN);
+            var tailStart = size - tailLength;
+            var tail = read(channel, tailStart, tailLength);
+            var eocd = tailLength - EOCD_LEN;
+            while (eocd >= 0 && tail.getInt(eocd) != EOCD_SIG) {
+                eocd--;
+            }
+            // The end record must end the file.
+            if (eocd < 0 || eocd + EOCD_LEN + Short.toUnsignedInt(tail.getShort(eocd + 20)) != tailLength) {
+                return fail;
+            }
+
+            var eocdPos = tailStart + eocd;
+            var entries = Short.toUnsignedLong(tail.getShort(eocd + 10));
+            var cdSize = Integer.toUnsignedLong(tail.getInt(eocd + 12));
+            var cdOffset = Integer.toUnsignedLong(tail.getInt(eocd + 16));
+            var cdEnd = eocdPos;
+            if (eocdPos >= ZIP64_LOCATOR_LEN
+                    && read(channel, eocdPos - ZIP64_LOCATOR_LEN, 4).getInt(0) == ZIP64_LOCATOR_SIG) {
+                var zip64Pos = read(channel, eocdPos - ZIP64_LOCATOR_LEN + 8, 8).getLong(0);
+                if (zip64Pos < 0 || zip64Pos > eocdPos - ZIP64_LOCATOR_LEN - ZIP64_EOCD_LEN) {
+                    return fail;
+                }
+                var zip64 = read(channel, zip64Pos, ZIP64_EOCD_LEN);
+                var zip64Entries = zip64.getLong(32);
+                var zip64CdSize = zip64.getLong(40);
+                var zip64CdOffset = zip64.getLong(48);
+                if (zip64.getInt(0) != ZIP64_EOCD_SIG
+                        || !agrees(entries, 0xFFFFL, zip64Entries)
+                        || !agrees(cdSize, 0xFFFFFFFFL, zip64CdSize)
+                        || !agrees(cdOffset, 0xFFFFFFFFL, zip64CdOffset)
+                        || zip64CdSize < 0 || zip64CdOffset < 0) {
+                    return fail;
+                }
+                entries = zip64Entries;
+                cdSize = zip64CdSize;
+                cdOffset = zip64CdOffset;
+                cdEnd = zip64Pos;
+            }
+            // The directory must end at its end record and hold exactly the stored number of entries.
+            return cdOffset + cdSize == cdEnd && entries == expectedEntries ? PublishCheck.Result.pass() : fail;
+        }
+    }
+
+    // A classic field holding its overflow marker defers to the ZIP64 value.
+    private static boolean agrees(long classic, long overflow, long zip64) {
+        return classic == overflow || classic == zip64;
+    }
+
+    private static ByteBuffer read(FileChannel channel, long position, int length) throws IOException {
+        var buffer = ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN);
+        while (buffer.hasRemaining()) {
+            if (channel.read(buffer, position + buffer.position()) < 0) {
+                throw new EOFException();
+            }
+        }
+        return buffer.flip();
     }
 }

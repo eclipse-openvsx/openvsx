@@ -12,14 +12,21 @@
  *****************************************************************************/
 package org.eclipse.openvsx.scanning;
 
+import java.io.ByteArrayOutputStream;
 import java.io.FileOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import org.apache.commons.compress.archivers.zip.ExtraFieldUtils;
 import org.apache.commons.compress.archivers.zip.UnicodeCommentExtraField;
+import org.apache.commons.compress.archivers.zip.Zip64Mode;
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
+import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
 import org.apache.commons.compress.archivers.zip.ZipExtraField;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -199,7 +206,151 @@ class MaliciousZipCheckServiceTest {
                         .contains("extension file contains zip entries with a suspicious path"));
     }
 
+    // --- Central directory checks ---
+
+    @Test
+    void check_failsWhenBytesArePrepended() throws Exception {
+        var zip = zipBytes("extension/package.json");
+        var prepended = new byte[zip.length + 16];
+        System.arraycopy(zip, 0, prepended, 16, zip.length);
+        Path zipPath = tempDir.resolve("prepended.vsix");
+        Files.write(zipPath, prepended);
+
+        var result = service.check(createContext(new TempFile(zipPath)));
+
+        assertFalse(result.passed());
+        assertEquals(1, result.failures().size());
+        assertEquals("AMBIGUOUS_CENTRAL_DIRECTORY", result.failures().getFirst().ruleName());
+    }
+
+    @Test
+    void check_passesForZipWithArchiveComment() throws Exception {
+        Path zipPath = tempDir.resolve("archive-comment.vsix");
+        try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(zipPath.toFile()))) {
+            zos.setComment("built by a packaging tool");
+            zos.putNextEntry(new ZipEntry("extension/package.json"));
+            zos.closeEntry();
+        }
+
+        assertTrue(service.check(createContext(new TempFile(zipPath))).passed());
+    }
+
+    // Editors refuse such an archive too; searching on for another end record would diverge from them.
+    @Test
+    void check_failsWhenArchiveCommentContainsEndRecordSignature() throws Exception {
+        Path zipPath = tempDir.resolve("archive-comment-signature.vsix");
+        try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(zipPath.toFile()))) {
+            zos.setComment("PK\u0005\u0006" + "x".repeat(32));
+            zos.putNextEntry(new ZipEntry("extension/package.json"));
+            zos.closeEntry();
+        }
+
+        var result = service.check(createContext(new TempFile(zipPath)));
+
+        assertFalse(result.passed());
+        assertEquals("AMBIGUOUS_CENTRAL_DIRECTORY", result.failures().getFirst().ruleName());
+    }
+
+    @Test
+    void check_failsWhenEntryCountIsTooLow() throws Exception {
+        var zip = zipBytes("extension/package.json", "extension/extra.txt");
+        eocd(zip).putShort(8, (short) 1).putShort(10, (short) 1);
+        Path zipPath = tempDir.resolve("count.vsix");
+        Files.write(zipPath, zip);
+
+        var result = service.check(createContext(new TempFile(zipPath)));
+
+        assertFalse(result.passed());
+        assertEquals(1, result.failures().size());
+        assertEquals("AMBIGUOUS_CENTRAL_DIRECTORY", result.failures().getFirst().ruleName());
+    }
+
+    @Test
+    void checkCentralDirectory_passesForPlainZip() throws Exception {
+        assertTrue(MaliciousZipCheckService.checkCentralDirectory(write(zipBytes("a.txt", "b.txt")), 2).passed());
+    }
+
+    @Test
+    void checkCentralDirectory_passesForConsistentZip64Record() throws Exception {
+        var zip = zipBytes("a.txt", "b.txt");
+        var eocd = eocd(zip);
+        var withZip64 = insertZip64Record(zip, eocd.getShort(10), eocd.getInt(12), eocd.getInt(16));
+
+        assertTrue(MaliciousZipCheckService.checkCentralDirectory(write(withZip64), 2).passed());
+    }
+
+    @Test
+    void checkCentralDirectory_acceptsZip64OverflowMarkers() throws Exception {
+        Path zipPath = tempDir.resolve("zip64.vsix");
+        try (var zos = new ZipArchiveOutputStream(zipPath.toFile())) {
+            zos.setUseZip64(Zip64Mode.Always);
+            zos.putArchiveEntry(new ZipArchiveEntry("a.txt"));
+            zos.write("a".getBytes(StandardCharsets.UTF_8));
+            zos.closeArchiveEntry();
+        }
+
+        assertTrue(MaliciousZipCheckService.checkCentralDirectory(zipPath, 1).passed());
+    }
+
+    @Test
+    void checkCentralDirectory_failsWhenZip64RecordDisagrees() throws Exception {
+        var zip = zipBytes("a.txt", "b.txt");
+        var eocd = eocd(zip);
+        var firstRecordLength = 46 + "a.txt".length();
+        var withZip64 = insertZip64Record(
+                zip,
+                1,
+                eocd.getInt(12) - firstRecordLength,
+                eocd.getInt(16) + firstRecordLength);
+
+        var result = MaliciousZipCheckService.checkCentralDirectory(write(withZip64), 2);
+
+        assertFalse(result.passed());
+        assertEquals("AMBIGUOUS_CENTRAL_DIRECTORY", result.failures().getFirst().ruleName());
+    }
+
+    @Test
+    void checkCentralDirectory_failsWhenBytesFollowEndRecord() throws Exception {
+        var zip = zipBytes("a.txt");
+        var trailing = new byte[zip.length + 8];
+        System.arraycopy(zip, 0, trailing, 0, zip.length);
+
+        assertFalse(MaliciousZipCheckService.checkCentralDirectory(write(trailing), 1).passed());
+    }
+
     // --- Helper methods ---
+
+    private byte[] zipBytes(String... entryNames) throws Exception {
+        var out = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(out)) {
+            for (var name : entryNames) {
+                zos.putNextEntry(new ZipEntry(name));
+                zos.write(name.getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static ByteBuffer eocd(byte[] zip) {
+        return ByteBuffer.wrap(zip, zip.length - 22, 22).slice().order(ByteOrder.LITTLE_ENDIAN);
+    }
+
+    // Inserts a ZIP64 end record and locator before the end record of a zip without archive comment.
+    private static byte[] insertZip64Record(byte[] zip, long entries, long cdSize, long cdOffset) {
+        var eocdPos = zip.length - 22;
+        var out = ByteBuffer.allocate(zip.length + 56 + 20).order(ByteOrder.LITTLE_ENDIAN);
+        out.put(zip, 0, eocdPos);
+        out.putInt(0x06064b50).putLong(44).putShort((short) 45).putShort((short) 45).putInt(0).putInt(0)
+                .putLong(entries).putLong(entries).putLong(cdSize).putLong(cdOffset);
+        out.putInt(0x07064b50).putInt(0).putLong(eocdPos).putInt(1);
+        out.put(zip, eocdPos, 22);
+        return out.array();
+    }
+
+    private Path write(byte[] zip) throws Exception {
+        return Files.write(Files.createTempFile(tempDir, "zip", ".vsix"), zip);
+    }
 
     private TempFile createZipWithContent(String zipFileName, String entryName, String content) throws Exception {
         Path zipPath = tempDir.resolve(zipFileName);
