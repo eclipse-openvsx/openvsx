@@ -129,7 +129,12 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
         } catch (ScannerException e) {
             // Scanner unreachable or unusable response: keep polling instead of ending the chain.
             logger.warn("Transient error polling scan job {}: {}", scanJobId, e.getMessage());
-            retryPollLater(scanJobId, pollContext.scanner(), pollContext.submission(), lease, e);
+            try {
+                retryPollLater(scanJobId, pollContext.scanner(), pollContext.submission(), lease, e);
+            } catch (RuntimeException retryError) {
+                clearJobLease(scanJobId, lease);
+                throw retryError;
+            }
         } catch (Exception e) {
             // Release the lease so JobRunr's retry of this request can take it again
             logger.error("Error polling scan job " + scanJobId, e);
@@ -330,9 +335,12 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
         if (!persistenceService.failSubmittedScannerJob(
                 job,
                 submission.externalJobId(),
+                lease,
                 errorMessage,
                 job.getUpdatedAt())) {
-            logger.debug("Scan job {} finished or was resubmitted meanwhile, not failing it", job.getId());
+            logger.debug(
+                    "Scan job {} finished, was resubmitted or is polled by another chain, not failing it",
+                    job.getId());
             return;
         }
 
@@ -388,7 +396,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
                     "Scan job {} exceeded max poll attempts ({}), marking as failed",
                     job.getId(),
                     maxAttempts);
-            if (markJobFailed(job.getId(), submission, "Exceeded max poll attempts (" + maxAttempts + ")")) {
+            if (markJobFailed(job.getId(), submission, lease, "Exceeded max poll attempts (" + maxAttempts + ")")) {
                 completionService.checkCompletionSafely(job.getScanId());
             }
             return;
@@ -463,14 +471,20 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
     /**
      * Mark a job as failed with error message, unless it finished or was resubmitted meanwhile.
      */
-    private boolean markJobFailed(long jobId, Scanner.Submission submission, String errorMessage) {
+    private boolean markJobFailed(
+            long jobId,
+            Scanner.Submission submission,
+            LocalDateTime lease,
+            String errorMessage
+    ) {
         var marked = scanJobRepository.markSubmissionFailed(
                 jobId,
                 submission.externalJobId(),
+                lease,
                 errorMessage,
                 TimeUtil.getCurrentUTC());
         if (marked == 0) {
-            logger.debug("Scan job {} finished or was resubmitted meanwhile, not failing it", jobId);
+            logger.debug("Scan job {} finished, was resubmitted or is polled by another chain, not failing it", jobId);
         }
         return marked > 0;
     }

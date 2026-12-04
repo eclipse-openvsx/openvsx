@@ -193,19 +193,21 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     );
 
     /**
-     * Atomically fail a polled job while it still belongs to the given submission.
-     * Returns 0 if the job is gone, terminal, or was reset or resubmitted meanwhile.
+     * Atomically fail a polled job while it still belongs to the given submission and the polling chain still
+     * holds its lease.
+     * Returns 0 if the job is gone, terminal, reset or resubmitted, or another chain took over polling.
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'FAILED', j.errorMessage = :errorMessage, j.pollLeaseUntil = null, "
                 + "j.updatedAt = :now WHERE j.id = :id AND j.externalJobId = :externalJobId "
-                + "AND j.status IN ('SUBMITTED', 'PROCESSING')"
+                + "AND j.status IN ('SUBMITTED', 'PROCESSING') AND j.pollLeaseUntil = :lease"
     )
     int markSubmissionFailed(
             @Param("id") long id,
             @Param("externalJobId") String externalJobId,
+            @Param("lease") LocalDateTime lease,
             @Param("errorMessage") String errorMessage,
             @Param("now") LocalDateTime now
     );

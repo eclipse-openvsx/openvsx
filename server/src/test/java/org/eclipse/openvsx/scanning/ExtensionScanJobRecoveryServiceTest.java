@@ -230,6 +230,46 @@ class ExtensionScanJobRecoveryServiceTest extends AbstractPostgresContainerTest 
         assertThat(ScannerPollRequest.leaseOf(request.getValue())).isEqualTo(lease.getValue());
     }
 
+    private void asyncJobWithinItsTimeout() {
+        var job = new ScannerJob();
+        job.setId(4);
+        job.setScanId("scan");
+        job.setScannerType("argus");
+        job.setExternalJobId("ext");
+        job.setStatus(ScannerJob.JobStatus.PROCESSING);
+        job.setCreatedAt(TimeUtil.getCurrentUTC().minusMinutes(5));
+        job.setUpdatedAt(TimeUtil.getCurrentUTC().minusMinutes(5));
+        var scanner = Mockito.mock(Scanner.class);
+        when(scanner.isAsync()).thenReturn(true);
+        when(scanner.getTimeoutMinutes()).thenReturn(60);
+        when(scannerRegistry.getScanner("argus")).thenReturn(scanner);
+        when(scanJobRepository.findByStatusIn(any())).thenReturn(List.of(job));
+    }
+
+    @Test
+    void watchdog_leavesAPollingChainThatHoldsItsLease() throws Exception {
+        asyncJobWithinItsTimeout();
+        when(scanJobRepository.acquirePollLease(eq(4L), eq("ext"), isNull(), any(), any())).thenReturn(0);
+
+        newService(dsl).run(null);
+
+        verify(jobScheduler, never()).schedule(any(Instant.class), any(ScannerPollRequest.class));
+    }
+
+    @Test
+    void watchdog_restartsPolling_whenTheLeaseExpiredWithoutAChain() throws Exception {
+        asyncJobWithinItsTimeout();
+        when(scanJobRepository.acquirePollLease(eq(4L), eq("ext"), isNull(), any(), any())).thenReturn(1);
+
+        newService(dsl).run(null);
+
+        var lease = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(scanJobRepository).acquirePollLease(eq(4L), eq("ext"), isNull(), lease.capture(), any());
+        var request = ArgumentCaptor.forClass(ScannerPollRequest.class);
+        verify(jobScheduler).schedule(any(Instant.class), request.capture());
+        assertThat(ScannerPollRequest.leaseOf(request.getValue())).isEqualTo(lease.getValue());
+    }
+
     private ScannerJob timedOutJob() {
         var job = new ScannerJob();
         job.setId(1);

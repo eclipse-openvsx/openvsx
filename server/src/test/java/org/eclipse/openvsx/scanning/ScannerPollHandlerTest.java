@@ -66,7 +66,7 @@ class ScannerPollHandlerTest {
         when(scanner.isAsync()).thenReturn(true);
         when(repo.acquirePollLease(anyLong(), any(), any(), any(), any())).thenReturn(1);
         when(repo.updatePollState(anyLong(), any(), anyInt(), any(), any(), any())).thenReturn(1);
-        when(repo.markSubmissionFailed(anyLong(), any(), any(), any())).thenReturn(1);
+        when(repo.markSubmissionFailed(anyLong(), any(), any(), any(), any())).thenReturn(1);
     }
 
     private void poll() throws Exception {
@@ -116,7 +116,7 @@ class ScannerPollHandlerTest {
         verify(scanner, never()).pollStatus(any());
         verifyNoInteractions(persistence, scheduler, completion);
         verify(repo, never()).markFailed(anyLong(), any(), any(), any());
-        verify(repo, never()).markSubmissionFailed(anyLong(), any(), any(), any());
+        verify(repo, never()).markSubmissionFailed(anyLong(), any(), any(), any(), any());
     }
 
     @Test
@@ -159,7 +159,7 @@ class ScannerPollHandlerTest {
                 eq(ScannerPollHandler.UNCONFIRMED_FAILURE),
                 any(),
                 any());
-        verify(repo, never()).markSubmissionFailed(anyLong(), any(), any(), any());
+        verify(repo, never()).markSubmissionFailed(anyLong(), any(), any(), any(), any());
         verify(scheduler).schedule(any(Instant.class), any(ScannerPollRequest.class));
         verify(completion, never()).checkCompletionSafely(anyString());
     }
@@ -168,11 +168,18 @@ class ScannerPollHandlerTest {
     void secondConsecutiveErrorStatus_failsTheJob() throws Exception {
         job.setErrorMessage(ScannerPollHandler.UNCONFIRMED_FAILURE);
         when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.FAILED);
-        when(persistence.failSubmittedScannerJob(any(), any(), any(), any())).thenReturn(true);
+        when(persistence.failSubmittedScannerJob(any(), any(), any(), any(), any())).thenReturn(true);
 
         poll();
 
-        verify(persistence).failSubmittedScannerJob(eq(job), eq("ext"), startsWith("External scan failed"), any());
+        var inFlight = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(repo).acquirePollLease(anyLong(), any(), any(), inFlight.capture(), any());
+        verify(persistence).failSubmittedScannerJob(
+                eq(job),
+                eq("ext"),
+                eq(inFlight.getValue()),
+                startsWith("External scan failed"),
+                any());
         verify(completion).checkCompletionSafely("scan");
     }
 
@@ -180,7 +187,7 @@ class ScannerPollHandlerTest {
     void failureOfAJobThatMovedOnMeanwhile_recordsNothing() throws Exception {
         job.setErrorMessage(ScannerPollHandler.UNCONFIRMED_FAILURE);
         when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.FAILED);
-        when(persistence.failSubmittedScannerJob(any(), any(), any(), any())).thenReturn(false);
+        when(persistence.failSubmittedScannerJob(any(), any(), any(), any(), any())).thenReturn(false);
 
         poll();
 
@@ -265,6 +272,31 @@ class ScannerPollHandlerTest {
         var inFlight = ArgumentCaptor.forClass(LocalDateTime.class);
         verify(repo).acquirePollLease(anyLong(), any(), any(), inFlight.capture(), any());
         verify(repo).clearPollLease(1L, inFlight.getValue());
+    }
+
+    @Test
+    void failureWhileRecordingATransientError_releasesTheLease() throws Exception {
+        when(scanner.pollStatus(any())).thenThrow(new ScannerException("502 Bad Gateway"));
+        when(repo.updatePollState(anyLong(), any(), anyInt(), any(), any(), any()))
+                .thenThrow(new IllegalStateException("database unavailable"));
+
+        assertThrows(IllegalStateException.class, this::poll);
+
+        var inFlight = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(repo).acquirePollLease(anyLong(), any(), any(), inFlight.capture(), any());
+        verify(repo).clearPollLease(1L, inFlight.getValue());
+    }
+
+    @Test
+    void exceededMaxAttempts_failsTheJobOnlyWithTheHeldLease() throws Exception {
+        job.setPollAttempts(1_000);
+        when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.PROCESSING);
+
+        poll();
+
+        var inFlight = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(repo).acquirePollLease(anyLong(), any(), any(), inFlight.capture(), any());
+        verify(repo).markSubmissionFailed(eq(1L), eq("ext"), eq(inFlight.getValue()), startsWith("Exceeded"), any());
     }
 
     @Test
