@@ -189,6 +189,7 @@ class ExtensionScanJobRecoveryServiceTest extends AbstractPostgresContainerTest 
         job.setScanId("scan");
         job.setScannerType("clamav");
         job.setStatus(ScannerJob.JobStatus.PROCESSING);
+        job.setCreatedAt(TimeUtil.getCurrentUTC().minusHours(3));
         job.setUpdatedAt(TimeUtil.getCurrentUTC().minusHours(2));
         var scanner = Mockito.mock(Scanner.class);
         when(scanner.getTimeoutMinutes()).thenReturn(30);
@@ -198,9 +199,16 @@ class ExtensionScanJobRecoveryServiceTest extends AbstractPostgresContainerTest 
     }
 
     @Test
-    void timeoutWatchdog_failsAJobOnlyFromTheStatusItRead() throws Exception {
-        timedOutJob();
-        when(scanJobRepository.markFailed(eq(1L), eq(List.of(ScannerJob.JobStatus.PROCESSING)), anyString(), any()))
+    void timeoutWatchdog_failsAJobOnlyFromTheStatusAndTimestampsItRead() throws Exception {
+        var job = timedOutJob();
+        when(
+                scanJobRepository.markTimedOut(
+                        eq(1L),
+                        eq(List.of(ScannerJob.JobStatus.PROCESSING)),
+                        eq(job.getCreatedAt()),
+                        eq(job.getUpdatedAt()),
+                        anyString(),
+                        any()))
                 .thenReturn(1);
 
         newService(dsl).run(null);
@@ -212,7 +220,7 @@ class ExtensionScanJobRecoveryServiceTest extends AbstractPostgresContainerTest 
     @Test
     void timeoutWatchdog_leavesAJobThatMovedOnMeanwhile() throws Exception {
         timedOutJob();
-        when(scanJobRepository.markFailed(eq(1L), any(), anyString(), any())).thenReturn(0);
+        when(scanJobRepository.markTimedOut(eq(1L), any(), any(), any(), anyString(), any())).thenReturn(0);
 
         newService(dsl).run(null);
 

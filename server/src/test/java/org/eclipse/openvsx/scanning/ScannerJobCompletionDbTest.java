@@ -224,6 +224,44 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
         assertEquals(ScannerJob.JobStatus.FAILED, seen);
     }
 
+    @Test
+    void watchdog_doesNotFailAJobWhoseTimeoutBaselineMovedMeanwhile() {
+        var read = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        // Submitted and polled again since the read: same status, later submission time
+        jdbc.update("UPDATE scan_job SET updated_at = ? WHERE id = ?", NOW.plusMinutes(30), read.getId());
+
+        assertEquals(0, timeOut(read));
+        assertEquals("PROCESSING", statusOf(read));
+    }
+
+    @Test
+    void watchdog_doesNotFailARetriedAndReclaimedJob() {
+        var read = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        // Failed, retried and claimed again since the read: same status and claim time, new attempt
+        jdbc.update("UPDATE scan_job SET created_at = ? WHERE id = ?", NOW.plusMinutes(30), read.getId());
+
+        assertEquals(0, timeOut(read));
+        assertEquals("PROCESSING", statusOf(read));
+    }
+
+    @Test
+    void watchdog_failsAJobThatIsStillAsItWasRead() {
+        var read = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+
+        assertEquals(1, timeOut(read));
+        assertEquals("FAILED", statusOf(read));
+    }
+
+    private int timeOut(ScannerJob job) {
+        return jobs.markTimedOut(
+                job.getId(),
+                List.of(job.getStatus()),
+                job.getCreatedAt(),
+                job.getUpdatedAt(),
+                "Timeout",
+                NOW);
+    }
+
     private int failFrom(ScannerJob job, ScannerJob.JobStatus observed) {
         return jobs.markFailed(job.getId(), List.of(observed), "Timeout", NOW);
     }
