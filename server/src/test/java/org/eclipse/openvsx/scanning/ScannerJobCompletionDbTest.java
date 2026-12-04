@@ -1,0 +1,178 @@
+/******************************************************************************
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information regarding copyright ownership.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * https://www.eclipse.org/legal/epl-2.0.
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ *****************************************************************************/
+package org.eclipse.openvsx.scanning;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+import jakarta.persistence.EntityManager;
+import org.jobrunr.scheduling.JobRequestScheduler;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import org.eclipse.openvsx.AbstractPostgresContainerTest;
+import org.eclipse.openvsx.entities.ExtensionScan;
+import org.eclipse.openvsx.entities.ScanStatus;
+import org.eclipse.openvsx.entities.ScannerJob;
+import org.eclipse.openvsx.search.SearchUtilService;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@SpringBootTest
+class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
+
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 1, 1, 10, 0);
+    private static final String EXTERNAL_ID = "ext-1";
+
+    @Autowired
+    ExtensionScanPersistenceService persistence;
+
+    @Autowired
+    EntityManager em;
+
+    @Autowired
+    PlatformTransactionManager txManager;
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    // Same mocks as AccessTokenConcurrentWriteTest, so the cached application context is reused.
+    @MockitoBean
+    SearchUtilService search;
+
+    @MockitoBean
+    JobRequestScheduler scheduler;
+
+    private final List<Long> scanIds = new ArrayList<>();
+
+    @AfterEach
+    void deleteCreatedRows() {
+        for (var scanId : scanIds) {
+            jdbc.update("DELETE FROM extension_threat WHERE scan_id = ?", scanId);
+            jdbc.update("DELETE FROM scan_check_result WHERE scan_id = ?", scanId);
+            jdbc.update("DELETE FROM scan_job WHERE scan_id = ?", Long.toString(scanId));
+            jdbc.update("DELETE FROM extension_scan WHERE id = ?", scanId);
+        }
+    }
+
+    @Test
+    void completesTheJob_andStoresItsThreats() {
+        var job = persistJob(ScannerJob.JobStatus.PROCESSING);
+
+        var processed = persistence.completeScannerJob(job, EXTERNAL_ID, threatIn("extension/main.js"), true, NOW);
+
+        assertNotNull(processed);
+        assertEquals("COMPLETE", statusOf(job));
+        assertEquals(1, threatCount(job));
+    }
+
+    @Test
+    void failureWhileStoringThreats_leavesTheJobNonTerminal() {
+        var job = persistJob(ScannerJob.JobStatus.PROCESSING);
+        // extension_threat.rule_name is NOT NULL, so this insert fails
+        var result = Scanner.Result.withThreats(
+                List.of(new Scanner.Threat(null, "flagged", "HIGH", "extension/main.js")));
+
+        assertThrows(RuntimeException.class, () -> persistence.completeScannerJob(job, EXTERNAL_ID, result, true, NOW));
+
+        assertEquals("PROCESSING", statusOf(job));
+        assertEquals(0, threatCount(job));
+    }
+
+    @Test
+    void overlongScannerAndUploadValues_areStoredTruncated() {
+        var job = persistJob(ScannerJob.JobStatus.PROCESSING);
+        var threat = new Scanner.Threat(
+                "r".repeat(300),
+                "d".repeat(3000),
+                "s".repeat(60),
+                "extension/a.b/" + "x".repeat(2000),
+                "h".repeat(200));
+        var result = Scanner.Result.withThreats(List.of(threat), "m".repeat(600));
+
+        var processed = persistence.completeScannerJob(job, EXTERNAL_ID, result, true, NOW);
+
+        assertNotNull(processed);
+        assertEquals("COMPLETE", statusOf(job));
+        assertEquals(1, threatCount(job));
+    }
+
+    @Test
+    void terminalJob_isNotCompleted_andStoresNothing() {
+        var job = persistJob(ScannerJob.JobStatus.FAILED);
+
+        var processed = persistence.completeScannerJob(job, EXTERNAL_ID, threatIn("extension/main.js"), true, NOW);
+
+        assertNull(processed);
+        assertEquals("FAILED", statusOf(job));
+        assertEquals(0, threatCount(job));
+    }
+
+    @Test
+    void resultOfAnEarlierSubmission_doesNotCompleteTheJob() {
+        var job = persistJob(ScannerJob.JobStatus.PROCESSING);
+
+        var processed = persistence.completeScannerJob(job, "ext-0", threatIn("extension/main.js"), true, NOW);
+
+        assertNull(processed);
+        assertEquals("PROCESSING", statusOf(job));
+        assertEquals(0, threatCount(job));
+    }
+
+    private Scanner.Result threatIn(String filePath) {
+        return Scanner.Result.withThreats(List.of(new Scanner.Threat("malware", "flagged", "HIGH", filePath)));
+    }
+
+    private ScannerJob persistJob(ScannerJob.JobStatus status) {
+        return new TransactionTemplate(txManager).execute(tx -> {
+            var scan = new ExtensionScan();
+            scan.setNamespaceName("completion-ns");
+            scan.setExtensionName("completion-ext");
+            scan.setExtensionVersion("1.0.0");
+            scan.setTargetPlatform("universal");
+            scan.setUniversalTargetPlatform(true);
+            scan.setPublisher("completion-publisher");
+            scan.setStartedAt(NOW);
+            scan.setStatus(ScanStatus.SCANNING);
+            em.persist(scan);
+            scanIds.add(scan.getId());
+
+            var job = new ScannerJob();
+            job.setScanId(Long.toString(scan.getId()));
+            job.setScannerType("argus");
+            job.setExtensionVersionId(1);
+            job.setStatus(status);
+            job.setExternalJobId(EXTERNAL_ID);
+            job.setCreatedAt(NOW);
+            job.setUpdatedAt(NOW);
+            em.persist(job);
+            return job;
+        });
+    }
+
+    private String statusOf(ScannerJob job) {
+        return jdbc.queryForObject("SELECT status FROM scan_job WHERE id = ?", String.class, job.getId());
+    }
+
+    private int threatCount(ScannerJob job) {
+        return jdbc
+                .queryForObject("SELECT count(*) FROM extension_threat WHERE job_id = ?", Integer.class, job.getId());
+    }
+}

@@ -19,11 +19,13 @@ import org.jobrunr.scheduling.JobRequestScheduler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import org.eclipse.openvsx.entities.ScanCheckResult;
 import org.eclipse.openvsx.entities.ScannerJob;
 import org.eclipse.openvsx.repositories.ScannerJobRepository;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
@@ -58,6 +60,49 @@ class ScannerPollHandlerTest {
 
     private void poll() throws Exception {
         handler.run(new ScannerPollRequest(1L));
+    }
+
+    private void completeWith(Scanner.Result result) throws Exception {
+        when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.COMPLETED);
+        when(scanner.fetchResults(any())).thenReturn(result);
+    }
+
+    @Test
+    void completedResult_isStoredTogetherWithTheStatus() throws Exception {
+        var result = Scanner.Result.clean();
+        completeWith(result);
+        when(persistence.completeScannerJob(any(), any(), any(), anyBoolean(), any())).thenReturn(
+                new ExtensionScanPersistenceService.CompletedScanResult(ScanCheckResult.CheckResult.PASSED, 0, "ok"));
+
+        poll();
+
+        verify(persistence).completeScannerJob(eq(job), eq("ext"), eq(result), anyBoolean(), any());
+        verify(repo, never()).save(any());
+        verify(completion).checkCompletionSafely("scan");
+    }
+
+    @Test
+    void failureWhileStoringResults_leavesJobNonTerminal_andRetryPollsAgain() throws Exception {
+        completeWith(Scanner.Result.clean());
+        when(persistence.completeScannerJob(any(), any(), any(), anyBoolean(), any()))
+                .thenThrow(new RuntimeException("simulated failure while saving threats"));
+
+        assertThrows(RuntimeException.class, this::poll);
+        assertEquals(ScannerJob.JobStatus.PROCESSING, job.getStatus());
+        verify(completion, never()).checkCompletionSafely(anyString());
+
+        assertThrows(RuntimeException.class, this::poll);
+        verify(scanner, times(2)).pollStatus(any());
+    }
+
+    @Test
+    void jobTerminalMeanwhile_discardsResults() throws Exception {
+        completeWith(Scanner.Result.clean());
+        when(persistence.completeScannerJob(any(), any(), any(), anyBoolean(), any())).thenReturn(null);
+
+        poll();
+
+        verify(completion, never()).checkCompletionSafely(anyString());
     }
 
     @Test

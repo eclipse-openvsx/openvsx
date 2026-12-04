@@ -27,6 +27,8 @@ Releases up to and including v1.2.0 were backfilled from the GitHub release note
 - The Redis cluster client refreshes its node list every 60 seconds, so the rate-limit, gitleaks rules and settings update subscribers reconnect after the cluster nodes change address instead of failing with "No reachable node in cluster" until restart
 - Tighten the validation of the zip structure of uploaded VSIX files
 - A malicious verdict from an enforcing scanner without individual findings is recorded as an enforced threat
+- An async scanner's job status is stored in the same transaction as its findings and check result
+- Scanner findings and summaries longer than their database columns are stored truncated instead of failing to save
 - The namespace ownership check looks up the publisher in the referenced gallery by its exact name
 
 ### Dependencies

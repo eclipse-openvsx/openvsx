@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 
 import jakarta.transaction.Transactional;
+import org.apache.commons.lang3.StringUtils;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -55,6 +56,17 @@ public class ExtensionScanPersistenceService {
 
     private static final Logger logger = LoggerFactory.getLogger(ExtensionScanPersistenceService.class);
     private static final String MALICIOUS_VERDICT_RULE = "MALICIOUS_VERDICT";
+
+    // Column lengths of extension_threat and scan_check_result: scanner and upload data longer than these
+    // must not fail the insert, or a publisher could keep any flagged version from being recorded.
+    private static final int MAX_FILE_NAME = 1024;
+    private static final int MAX_FILE_HASH = 128;
+    private static final int MAX_FILE_EXTENSION = 50;
+    private static final int MAX_RULE_NAME = 255;
+    private static final int MAX_REASON = 2048;
+    private static final int MAX_SEVERITY = 50;
+    private static final int MAX_SUMMARY = 512;
+    private static final int MAX_ERROR_MESSAGE = 2048;
 
     private final RepositoryService repositories;
     private final JsonMapper jsonMapper;
@@ -249,8 +261,8 @@ public class ExtensionScanPersistenceService {
         checkResult.setDurationMs(java.time.Duration.between(startedAt, completedAt).toMillis());
         checkResult.setFilesScanned(filesScanned);
         checkResult.setFindingsCount(findingsCount);
-        checkResult.setSummary(summary);
-        checkResult.setErrorMessage(errorMessage);
+        checkResult.setSummary(StringUtils.truncate(summary, MAX_SUMMARY));
+        checkResult.setErrorMessage(StringUtils.truncate(errorMessage, MAX_ERROR_MESSAGE));
         checkResult.setScannerJobId(scannerJobId);
         checkResult.setRequired(required);
 
@@ -426,6 +438,28 @@ public class ExtensionScanPersistenceService {
     ) {}
 
     /**
+     * Mark a job COMPLETE and process its result in one transaction, so a failure while storing the
+     * threats or the check result also leaves the job non-terminal and the result can be fetched again.
+     *
+     * @param externalJobId the submission the result belongs to, as captured before fetching it
+     * @return the processed result, or {@code null} if the job already reached a terminal status or no longer
+     *         belongs to that submission
+     */
+    @Transactional(TxType.REQUIRES_NEW)
+    public @Nullable CompletedScanResult completeScannerJob(
+            @NonNull ScannerJob job,
+            @NonNull String externalJobId,
+            Scanner.@NonNull Result result,
+            boolean scannerEnforced,
+            @NonNull LocalDateTime startedAt
+    ) {
+        if (scannerJobRepository.markComplete(job.getId(), externalJobId, TimeUtil.getCurrentUTC()) == 0) {
+            return null;
+        }
+        return processCompletedScan(job, result, scannerEnforced, startedAt);
+    }
+
+    /**
      * Process a completed scanner result: save threats, determine check result, record audit.
      *
      * This consolidates the result processing logic used by both InvokeScannerHandler (sync)
@@ -571,7 +605,7 @@ public class ExtensionScanPersistenceService {
         scanThreat.setType(scannerType);
 
         String fileName = threat.getFilePath();
-        scanThreat.setFileName(fileName);
+        scanThreat.setFileName(StringUtils.truncate(fileName, MAX_FILE_NAME));
 
         // Determine file hash:
         // 1. First check if threat has hash directly (sync scanners)
@@ -584,16 +618,20 @@ public class ExtensionScanPersistenceService {
                 logger.debug("Looked up hash for file {}: {}", fileName, fileHash);
             }
         }
+        // An overlong value is no real hash; truncating it would break allowlist matching
+        if (fileHash != null && fileHash.length() > MAX_FILE_HASH) {
+            fileHash = null;
+        }
         scanThreat.setFileHash(fileHash);
 
         if (fileName != null && fileName.contains(".")) {
             int lastDot = fileName.lastIndexOf('.');
-            scanThreat.setFileExtension(fileName.substring(lastDot + 1));
+            scanThreat.setFileExtension(StringUtils.truncate(fileName.substring(lastDot + 1), MAX_FILE_EXTENSION));
         }
 
-        scanThreat.setRuleName(threat.getName());
+        scanThreat.setRuleName(StringUtils.truncate(threat.getName(), MAX_RULE_NAME));
         String reason = threat.getDescription();
-        scanThreat.setSeverity(threat.getSeverity());
+        scanThreat.setSeverity(StringUtils.truncate(threat.getSeverity(), MAX_SEVERITY));
         scanThreat.setDetectedAt(detectedAt);
 
         // Check if this file hash is on the allowlist.
@@ -605,7 +643,9 @@ public class ExtensionScanPersistenceService {
             if (decision != null && decision.isAllowed()) {
                 finalEnforced = false;
                 String allowlistNote = " [NOT ENFORCED: File is on the allowlist]";
-                reason = (reason != null ? reason + allowlistNote : allowlistNote);
+                reason = reason != null
+                        ? StringUtils.truncate(reason, MAX_REASON - allowlistNote.length()) + allowlistNote
+                        : allowlistNote;
 
                 logger.debug(
                         "Threat for file '{}' not enforced because hash {} is on allowlist (scanner: {})",
@@ -615,7 +655,7 @@ public class ExtensionScanPersistenceService {
             }
         }
 
-        scanThreat.setReason(reason);
+        scanThreat.setReason(StringUtils.truncate(reason, MAX_REASON));
         scanThreat.setEnforced(finalEnforced);
 
         return scanThreat;
