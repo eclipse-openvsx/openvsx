@@ -743,15 +743,16 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
         if (acquired == 0) {
             return false;
         }
-        try {
-            jobScheduler.schedule(pollTime, new ScannerPollRequest(job.getId(), lease));
-            logger.info("Started a new polling chain for job {} (scanner: {})", job.getId(), job.getScannerType());
-            return true;
-        } catch (Exception e) {
-            logger.warn("Failed to schedule recovery poll for job {}: {}", job.getId(), e.getMessage());
-            scanJobRepository.clearPollLease(job.getId(), lease);
-            return false;
-        }
+        afterCommit(() -> {
+            try {
+                jobScheduler.schedule(pollTime, new ScannerPollRequest(job.getId(), lease));
+                logger.info("Started a new polling chain for job {} (scanner: {})", job.getId(), job.getScannerType());
+            } catch (Exception e) {
+                logger.warn("Failed to schedule recovery poll for job {}: {}", job.getId(), e.getMessage());
+                scanJobRepository.clearPollLease(job.getId(), lease);
+            }
+        });
+        return true;
     }
 
     // Fails a timed-out job only while it still has the status and timestamps the timeout was computed from,

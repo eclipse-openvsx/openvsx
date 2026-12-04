@@ -24,9 +24,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * JobRunr request to poll a single scan job.
  * <p>
- * This request is enqueued by the AsyncScanPollingService every 30 seconds
- * for each pending async scan job. JobRunr workers process these requests
- * in parallel, calling the appropriate scanner to check job status.
+ * Polls of a job form a chain: the first is scheduled after the submission and each poll schedules the next.
+ * The request carries the poll lease its chain owns, so only one chain polls a job at a time.
  */
 public class ScannerPollRequest implements JobRequest {
 

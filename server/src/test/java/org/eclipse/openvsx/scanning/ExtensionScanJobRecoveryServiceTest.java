@@ -232,6 +232,23 @@ class ExtensionScanJobRecoveryServiceTest extends AbstractPostgresContainerTest 
         assertThat(ScannerPollRequest.leaseOf(request.getValue())).isEqualTo(lease.getValue());
     }
 
+    @Test
+    void recoverOnStartup_schedulesARestartedPollOnlyAfterTheLeaseCommits() {
+        var service = startupWithAsyncJob();
+        when(scanJobRepository.acquirePollLease(eq(3L), eq("ext"), isNull(), any(), any())).thenReturn(1);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.recoverOnStartup();
+            verifyNoInteractions(jobScheduler);
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(jobScheduler).schedule(any(Instant.class), any(ScannerPollRequest.class));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
     private void asyncJobWithinItsTimeout() {
         var job = new ScannerJob();
         job.setId(4);
