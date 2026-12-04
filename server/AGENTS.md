@@ -40,6 +40,28 @@ This is issue #989, reported as a concurrent write to an extension being
 reverted on a *read* path, leaving extensions inactive. Treat a new `merge` as
 something to argue for in the pull request description.
 
+## VSIX parsing: the server is not the reader that matters
+
+The registry reads uploads with `java.util.zip.ZipFile`, but editors (VS Code,
+VSCodium, code-server, Theia) extract the stored bytes with the Node library
+yauzl. Every check, scan, listing and signature is only meaningful if yauzl
+would see exactly the same entries with exactly the same content. Where the
+two readers can disagree, a publisher can pass every check with one extension
+and ship another.
+
+When adding or reviewing code that reads, validates or serves a VSIX:
+
+- Ask how yauzl reads the same bytes, and check its source (`index.js` in
+  thejoshwolfe/yauzl), not the zip spec or the JDK's behaviour.
+- Treat any structure the two readers might resolve differently as an attack:
+  how the archive structure is located, names (encoding, separators, case,
+  normalization), duplicate names, extra fields, local versus central headers.
+- Prefer rejecting an ambiguous archive in `MaliciousZipCheckService` over
+  interpreting it, and add a test with a hand-built archive showing the
+  rejection.
+- Read entries through `ZipFile` after `MaliciousZipCheckService` has passed;
+  never introduce a second zip reader on the server.
+
 ## Non-negotiables
 
 - **`./gradlew test` must pass before you commit.** Some tests start
