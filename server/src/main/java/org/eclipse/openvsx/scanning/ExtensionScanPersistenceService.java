@@ -14,6 +14,7 @@ package org.eclipse.openvsx.scanning;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import jakarta.transaction.Transactional;
@@ -53,6 +54,7 @@ import static jakarta.transaction.Transactional.TxType;
 public class ExtensionScanPersistenceService {
 
     private static final Logger logger = LoggerFactory.getLogger(ExtensionScanPersistenceService.class);
+    private static final String MALICIOUS_VERDICT_RULE = "MALICIOUS_VERDICT";
 
     private final RepositoryService repositories;
     private final JsonMapper jsonMapper;
@@ -448,8 +450,20 @@ public class ExtensionScanPersistenceService {
             // verdict may never upgrade past the scanner's own enforced setting
             boolean findingsEnforced = scannerEnforced && !result.hasBenignVerdict();
 
+            // The completion service quarantines on stored enforced threats only, so a verdict without findings
+            // must be stored as one
+            var threatsToSave = result;
+            if (scannerEnforced && result.hasMaliciousVerdict() && threatCount == 0) {
+                threatsToSave = Scanner.Result.withThreats(
+                        List.of(
+                                new Scanner.Threat(
+                                        MALICIOUS_VERDICT_RULE,
+                                        "Marked malicious by scanner verdict (no specific findings)",
+                                        "HIGH")));
+            }
+
             // Save threats and get enforcement statistics
-            var saveResult = saveThreats(job, result, findingsEnforced);
+            var saveResult = saveThreats(job, threatsToSave, findingsEnforced);
 
             // Determine check result based on actual enforcement (considers allowlist)
             boolean unmitigatedMaliciousVerdict = scannerEnforced && result.hasMaliciousVerdict() && threatCount == 0;
