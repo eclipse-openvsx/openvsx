@@ -66,8 +66,11 @@ export async function show(options: ShowOptions): Promise<void> {
     }
 
     const allVersions = options.allVersions === true;
-    const versions = await getVersions(registry, namespace, name, options.target, allVersions);
-    printSummary(extension, versions, allVersions);
+    const [versions, versionCount] = await Promise.all([
+        getVersions(registry, namespace, name, options.target, allVersions),
+        allVersions ? undefined : countVersions(registry, namespace, name, options.target)
+    ]);
+    printSummary(extension, versions, allVersions, versionCount);
 }
 
 /**
@@ -141,6 +144,24 @@ async function getVersions(
 }
 
 /**
+ * The number of published versions. The version listing's `totalSize` counts each version once,
+ * unlike the version-reference listing's, which counts version/target-platform pairs.
+ */
+async function countVersions(
+    registry: Registry,
+    namespace: string,
+    name: string,
+    target: string | undefined
+): Promise<number | undefined> {
+    try {
+        const page = await registry.getVersions(namespace, name, target, 1, 0);
+        return page.error ? undefined : page.totalSize;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
  * Newest version first. Anything that isn't valid semver (the registry accepts such versions from
  * a mirror) sorts after everything that is, rather than being compared incomparably.
  *
@@ -163,7 +184,12 @@ function byNewestFirst(a: VersionSummary, b: VersionSummary): number {
     return b.version.localeCompare(a.version);
 }
 
-function printSummary(extension: Extension, versions: VersionSummary[], allVersions: boolean): void {
+function printSummary(
+    extension: Extension,
+    versions: VersionSummary[],
+    allVersions: boolean,
+    versionCount: number | undefined
+): void {
     const publisher = extension.namespaceDisplayName || extension.namespace;
     console.log(extension.displayName || extension.name);
     console.log(`  ${publisher}${extension.verified ? ' (verified publisher)' : ''}`);
@@ -174,7 +200,7 @@ function printSummary(extension: Extension, versions: VersionSummary[], allVersi
     }
 
     printNotices(extension);
-    printVersionHistory(versions, allVersions);
+    printVersionHistory(versions, allVersions, versionCount);
     printList('Categories', extension.categories);
     printList('Tags', extension.tags?.filter(tag => !tag.startsWith(INTERNAL_TAG_PREFIX)));
     printTable('More Info', moreInfo(extension));
@@ -214,7 +240,8 @@ function printNotices(extension: Extension): void {
     }
 }
 
-function printVersionHistory(versions: VersionSummary[], allVersions: boolean): void {
+/** Without `versionCount`, the versions left out are counted from the fetched page only. */
+function printVersionHistory(versions: VersionSummary[], allVersions: boolean, versionCount: number | undefined): void {
     if (versions.length === 0) {
         return;
     }
@@ -225,7 +252,7 @@ function printVersionHistory(versions: VersionSummary[], allVersions: boolean): 
     console.log();
     console.log('Version History:');
     printRows([['Version', 'Target Platforms'], ...rows]);
-    const remaining = versions.length - shown.length;
+    const remaining = (versionCount ?? versions.length) - shown.length;
     if (remaining > 0) {
         console.log(`  ... and ${remaining} more (pass --all-versions to list them)`);
     }
