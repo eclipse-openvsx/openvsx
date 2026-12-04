@@ -34,6 +34,7 @@ Releases up to and including v1.2.0 were backfilled from the GitHub release note
 - Retrying a scan's failed jobs discards their previous findings, skips jobs that changed meanwhile and answers 409 only if none could be retried
 - A scanner job whose recovery re-enqueue was lost now fails after an hour instead of staying queued forever
 - An error while completing one scan no longer rolls back the other scanner job timeouts of the same watchdog run
+- A server restart no longer starts an additional polling chain for every pending async scanner job; the watchdog and startup recovery restart polling only for a job whose polling stopped
 
 ### Dependencies
 

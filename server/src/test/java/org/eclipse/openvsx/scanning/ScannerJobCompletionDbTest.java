@@ -42,6 +42,7 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 1, 1, 10, 0);
     private static final String EXTERNAL_ID = "ext-1";
+    private static final LocalDateTime LEASE = NOW.plusMinutes(10);
 
     @Autowired
     ExtensionScanPersistenceService persistence;
@@ -175,7 +176,7 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
         var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
         assertEquals(1, failFrom(job, ScannerJob.JobStatus.PROCESSING));
 
-        assertEquals(0, jobs.markSubmitted(job.getId(), NOW, "ext-2", null, NOW));
+        assertEquals(0, jobs.markSubmitted(job.getId(), NOW, "ext-2", null, NOW, NOW));
         assertEquals("FAILED", statusOf(job));
     }
 
@@ -191,7 +192,7 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
         var retry = jobs.findById(earlier.getId()).orElseThrow();
 
         assertNull(persistence.completeScannerJob(earlier, null, threatIn("extension/main.js"), true, NOW));
-        assertEquals(0, jobs.markSubmitted(earlier.getId(), earlier.getCreatedAt(), "ext-2", null, NOW));
+        assertEquals(0, jobs.markSubmitted(earlier.getId(), earlier.getCreatedAt(), "ext-2", null, NOW, NOW));
         assertEquals(0, jobs.markFailedBeforeSubmission(earlier.getId(), earlier.getCreatedAt(), "timeout", NOW));
         assertEquals("PROCESSING", statusOf(earlier));
         assertEquals(0, threatCount(earlier));
@@ -222,7 +223,7 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
     void duplicateInvocation_cannotTakeOverOrFailAPolledJob() {
         var job = persistJob(ScannerJob.JobStatus.PROCESSING);
 
-        assertEquals(0, jobs.markSubmitted(job.getId(), NOW, "ext-2", null, NOW));
+        assertEquals(0, jobs.markSubmitted(job.getId(), NOW, "ext-2", null, NOW, NOW));
         assertEquals(0, jobs.markFailedBeforeSubmission(job.getId(), NOW, "boom", NOW));
         assertEquals("PROCESSING", statusOf(job));
         assertEquals(
@@ -290,7 +291,10 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
     void pollState_isRecordedForTheCurrentSubmission_withoutTouchingTheSubmissionTime() {
         var job = persistJob(ScannerJob.JobStatus.SUBMITTED);
 
-        assertEquals(1, jobs.updatePollState(job.getId(), EXTERNAL_ID, 3, "Poll failed: 502"));
+        assertEquals(1, jobs.acquirePollLease(job.getId(), EXTERNAL_ID, null, LEASE, NOW));
+        assertEquals(
+                1,
+                jobs.updatePollState(job.getId(), EXTERNAL_ID, 3, "Poll failed: 502", LEASE, LEASE.plusMinutes(1)));
 
         assertEquals("PROCESSING", statusOf(job));
         assertEquals(
@@ -306,18 +310,64 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
         var failed = persistJob(ScannerJob.JobStatus.FAILED);
         var resubmitted = persistJob(ScannerJob.JobStatus.SUBMITTED);
 
-        assertEquals(0, jobs.updatePollState(failed.getId(), EXTERNAL_ID, 3, null));
-        assertEquals(0, jobs.markSubmissionFailed(resubmitted.getId(), "ext-0", "External scan failed", NOW));
+        assertEquals(0, jobs.updatePollState(failed.getId(), EXTERNAL_ID, 3, null, LEASE, LEASE));
+        assertEquals(0, jobs.markSubmissionFailed(resubmitted.getId(), "ext-0", LEASE, "External scan failed", NOW));
 
         assertEquals("FAILED", statusOf(failed));
         assertEquals("SUBMITTED", statusOf(resubmitted));
     }
 
     @Test
+    void pollLease_isHeldByOneChain_andHandedOn() {
+        var job = persistJob(ScannerJob.JobStatus.SUBMITTED);
+        assertEquals(1, jobs.acquirePollLease(job.getId(), EXTERNAL_ID, null, LEASE, NOW));
+
+        // A second chain without the lease, e.g. one started by startup recovery
+        assertEquals(0, jobs.acquirePollLease(job.getId(), EXTERNAL_ID, null, LEASE.plusMinutes(5), NOW));
+        assertEquals(0, jobs.clearPollLease(job.getId(), LEASE.plusMinutes(5)));
+
+        // The owning chain polls again and hands the lease on
+        var inFlight = LEASE.plusMinutes(1);
+        assertEquals(1, jobs.acquirePollLease(job.getId(), EXTERNAL_ID, LEASE, inFlight, NOW));
+        assertEquals(1, jobs.updatePollState(job.getId(), EXTERNAL_ID, 1, null, inFlight, inFlight.plusMinutes(1)));
+        assertEquals(0, jobs.updatePollState(job.getId(), EXTERNAL_ID, 2, null, inFlight, inFlight.plusMinutes(2)));
+    }
+
+    @Test
+    void expiredPollLease_isTakenOver_andTheOldChainEnds() {
+        var job = persistJob(ScannerJob.JobStatus.SUBMITTED);
+        assertEquals(1, jobs.acquirePollLease(job.getId(), EXTERNAL_ID, null, LEASE, NOW));
+
+        var later = LEASE.plusMinutes(1);
+        assertEquals(1, jobs.acquirePollLease(job.getId(), EXTERNAL_ID, null, later.plusMinutes(10), later));
+
+        assertEquals(0, jobs.updatePollState(job.getId(), EXTERNAL_ID, 1, null, LEASE, LEASE.plusMinutes(5)));
+        assertEquals(0, jobs.clearPollLease(job.getId(), LEASE));
+    }
+
+    @Test
+    void pollLease_cannotBeTakenForAnotherSubmission() {
+        var job = persistJob(ScannerJob.JobStatus.SUBMITTED);
+
+        assertEquals(0, jobs.acquirePollLease(job.getId(), "ext-0", null, LEASE, NOW));
+    }
+
+    @Test
+    void submission_givesTheFirstPollTheLease() {
+        var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        assertEquals(1, jobs.markSubmitted(job.getId(), NOW, "ext-2", null, LEASE, NOW));
+
+        assertEquals(0, jobs.acquirePollLease(job.getId(), "ext-2", null, LEASE.plusMinutes(1), NOW));
+        assertEquals(1, jobs.acquirePollLease(job.getId(), "ext-2", LEASE, LEASE.plusMinutes(1), NOW));
+    }
+
+    @Test
     void reportedFailure_failsTheJob_andRecordsTheErrorTogether() {
         var job = persistJob(ScannerJob.JobStatus.PROCESSING);
 
-        assertTrue(persistence.failSubmittedScannerJob(job, EXTERNAL_ID, "External scan failed", NOW));
+        assertEquals(1, jobs.acquirePollLease(job.getId(), EXTERNAL_ID, null, LEASE, NOW));
+
+        assertTrue(persistence.failSubmittedScannerJob(job, EXTERNAL_ID, LEASE, "External scan failed", NOW));
 
         assertEquals("FAILED", statusOf(job));
         assertEquals(1, checkResultCount(job));
@@ -327,7 +377,21 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
     void reportedFailureOfAnEarlierSubmission_recordsNothing() {
         var job = persistJob(ScannerJob.JobStatus.PROCESSING);
 
-        assertFalse(persistence.failSubmittedScannerJob(job, "ext-0", "External scan failed", NOW));
+        assertFalse(persistence.failSubmittedScannerJob(job, "ext-0", LEASE, "External scan failed", NOW));
+
+        assertEquals("PROCESSING", statusOf(job));
+        assertEquals(0, checkResultCount(job));
+    }
+
+    @Test
+    void reportedFailureOfASupersededPollChain_recordsNothing() {
+        var job = persistJob(ScannerJob.JobStatus.PROCESSING);
+        assertEquals(1, jobs.acquirePollLease(job.getId(), EXTERNAL_ID, null, LEASE, NOW));
+        // The lease expired during the old chain's HTTP call and a new chain took it over
+        var later = LEASE.plusMinutes(1);
+        assertEquals(1, jobs.acquirePollLease(job.getId(), EXTERNAL_ID, null, later.plusMinutes(10), later));
+
+        assertFalse(persistence.failSubmittedScannerJob(job, EXTERNAL_ID, LEASE, "External scan failed", NOW));
 
         assertEquals("PROCESSING", statusOf(job));
         assertEquals(0, checkResultCount(job));

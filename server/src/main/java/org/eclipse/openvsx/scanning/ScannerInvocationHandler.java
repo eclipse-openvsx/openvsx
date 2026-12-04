@@ -347,6 +347,14 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
             fileHashesJson = persistenceService.serializeFileHashes(fileHashes);
         }
 
+        // Polls chain themselves from the first one; the lease marks that chain as the job's only one
+        var pollConfig = scanner.getPollConfig();
+        if (pollConfig == null) {
+            pollConfig = RemoteScannerProperties.PollConfig.DEFAULT;
+        }
+        Instant pollTime = Instant.now().plusSeconds(pollConfig.getInitialDelaySeconds());
+        var lease = ScannerPollRequest.leaseFor(pollTime);
+
         // Mark job as submitted to external service (requires polling)
         if (scanJobRepository
                 .markSubmitted(
@@ -354,6 +362,7 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
                         job.getCreatedAt(),
                         externalJobId,
                         fileHashesJson,
+                        lease,
                         TimeUtil.getCurrentUTC()) == 0) {
             logger.info(
                     "Scanner {} submission {} discarded, job {} is no longer processing (extension version: {})",
@@ -370,9 +379,7 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
                 externalJobId,
                 extensionVersionId);
 
-        // Schedule first poll using scanner's poll configuration
-        // No need for a separate polling monitor - polls chain themselves
-        scheduleFirstPoll(job.getId(), scanner);
+        scheduleFirstPoll(job.getId(), pollTime, lease);
     }
 
     /**
@@ -380,21 +387,14 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
      * Uses JobRunr's schedule() for delayed execution.
      * Subsequent polls are scheduled by PollScannerHandler with backoff.
      */
-    private void scheduleFirstPoll(Long jobId, Scanner scanner) {
+    private void scheduleFirstPoll(Long jobId, Instant pollTime, LocalDateTime lease) {
         try {
-            // Get poll config from scanner, or use default if not specified
-            var pollConfig = scanner.getPollConfig();
-            if (pollConfig == null) {
-                pollConfig = RemoteScannerProperties.PollConfig.DEFAULT;
-            }
-            int delaySeconds = pollConfig.getInitialDelaySeconds();
-
-            Instant pollTime = Instant.now().plusSeconds(delaySeconds);
-            jobScheduler.schedule(pollTime, new ScannerPollRequest(jobId));
-            logger.debug("Scheduled first poll for job {} at {} (delay: {}s)", jobId, pollTime, delaySeconds);
+            jobScheduler.schedule(pollTime, new ScannerPollRequest(jobId, lease));
+            logger.debug("Scheduled first poll for job {} at {}", jobId, pollTime);
         } catch (Exception e) {
-            // Log but don't fail - recovery monitor will catch orphaned jobs
+            // Release the lease, so startup recovery can start the chain
             logger.warn("Failed to schedule first poll for job {}: {}", jobId, e.getMessage());
+            scanJobRepository.clearPollLease(jobId, lease);
         }
     }
 }

@@ -92,7 +92,7 @@ class ScannerInvocationHandlerTest {
 
     @Test
     void submission_marksTheJobSubmitted_andSchedulesTheFirstPoll() throws Exception {
-        when(repo.markSubmitted(eq(1L), eq(job.getCreatedAt()), eq("ext"), isNull(), any())).thenReturn(1);
+        when(repo.markSubmitted(eq(1L), eq(job.getCreatedAt()), eq("ext"), isNull(), any(), any())).thenReturn(1);
 
         invoke(new Scanner.Invocation.Submitted(new Scanner.Submission("ext")));
 
@@ -101,8 +101,21 @@ class ScannerInvocationHandlerTest {
     }
 
     @Test
+    void firstPoll_carriesTheLeaseSetWithTheSubmission() throws Exception {
+        when(repo.markSubmitted(anyLong(), any(), any(), any(), any(), any())).thenReturn(1);
+
+        invoke(new Scanner.Invocation.Submitted(new Scanner.Submission("ext")));
+
+        var lease = org.mockito.ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(repo).markSubmitted(eq(1L), any(), eq("ext"), any(), lease.capture(), any());
+        var request = org.mockito.ArgumentCaptor.forClass(ScannerPollRequest.class);
+        verify(scheduler).schedule(any(Instant.class), request.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(lease.getValue(), ScannerPollRequest.leaseOf(request.getValue()));
+    }
+
+    @Test
     void submissionAfterTheJobLeftProcessing_isDiscarded() throws Exception {
-        when(repo.markSubmitted(anyLong(), any(), any(), any(), any())).thenReturn(0);
+        when(repo.markSubmitted(anyLong(), any(), any(), any(), any(), any())).thenReturn(0);
 
         invoke(new Scanner.Invocation.Submitted(new Scanner.Submission("ext")));
 
@@ -155,6 +168,6 @@ class ScannerInvocationHandlerTest {
 
         invoke(new Scanner.Invocation.Submitted(new Scanner.Submission("ext")));
 
-        verify(repo).markSubmitted(eq(1L), eq(job.getCreatedAt()), eq("ext"), any(), any());
+        verify(repo).markSubmitted(eq(1L), eq(job.getCreatedAt()), eq("ext"), any(), any(), any());
     }
 }

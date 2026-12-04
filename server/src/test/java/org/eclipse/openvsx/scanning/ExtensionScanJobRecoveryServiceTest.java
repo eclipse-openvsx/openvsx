@@ -12,6 +12,8 @@
  *****************************************************************************/
 package org.eclipse.openvsx.scanning;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 import javax.sql.DataSource;
 
@@ -21,6 +23,7 @@ import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -47,6 +50,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -184,6 +188,105 @@ class ExtensionScanJobRecoveryServiceTest extends AbstractPostgresContainerTest 
         service.recoverOnStartup();
 
         verify(service, never()).tryAcquireRecoveryLock();
+    }
+
+    private ExtensionScanJobRecoveryService startupWithAsyncJob() {
+        var service = Mockito.spy(newService(dsl));
+        when(scanService.isEnabled()).thenReturn(true);
+        doReturn(true).when(service).tryAcquireRecoveryLock();
+        when(repositories.findExtensionScansByStatus(ArgumentMatchers.any())).thenReturn(Streamable.empty());
+        var job = new ScannerJob();
+        job.setId(3);
+        job.setScanId("scan");
+        job.setScannerType("argus");
+        job.setExternalJobId("ext");
+        job.setStatus(ScannerJob.JobStatus.SUBMITTED);
+        when(scanJobRepository.findByStatusIn(any())).thenReturn(List.of(job));
+        var scanner = Mockito.mock(Scanner.class);
+        when(scanner.isAsync()).thenReturn(true);
+        when(scannerRegistry.getScanner("argus")).thenReturn(scanner);
+        return service;
+    }
+
+    @Test
+    void recoverOnStartup_leavesAnAsyncJobWithALivePollChain() {
+        var service = startupWithAsyncJob();
+        when(scanJobRepository.acquirePollLease(eq(3L), eq("ext"), isNull(), any(), any())).thenReturn(0);
+
+        service.recoverOnStartup();
+
+        verify(jobScheduler, never()).schedule(any(Instant.class), any(ScannerPollRequest.class));
+    }
+
+    @Test
+    void recoverOnStartup_startsANewPollChain_withTheLeaseItTook() {
+        var service = startupWithAsyncJob();
+        when(scanJobRepository.acquirePollLease(eq(3L), eq("ext"), isNull(), any(), any())).thenReturn(1);
+
+        service.recoverOnStartup();
+
+        var lease = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(scanJobRepository).acquirePollLease(eq(3L), eq("ext"), isNull(), lease.capture(), any());
+        var request = ArgumentCaptor.forClass(ScannerPollRequest.class);
+        verify(jobScheduler).schedule(any(Instant.class), request.capture());
+        assertThat(ScannerPollRequest.leaseOf(request.getValue())).isEqualTo(lease.getValue());
+    }
+
+    @Test
+    void recoverOnStartup_schedulesARestartedPollOnlyAfterTheLeaseCommits() {
+        var service = startupWithAsyncJob();
+        when(scanJobRepository.acquirePollLease(eq(3L), eq("ext"), isNull(), any(), any())).thenReturn(1);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.recoverOnStartup();
+            verifyNoInteractions(jobScheduler);
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(jobScheduler).schedule(any(Instant.class), any(ScannerPollRequest.class));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    private void asyncJobWithinItsTimeout() {
+        var job = new ScannerJob();
+        job.setId(4);
+        job.setScanId("scan");
+        job.setScannerType("argus");
+        job.setExternalJobId("ext");
+        job.setStatus(ScannerJob.JobStatus.PROCESSING);
+        job.setCreatedAt(TimeUtil.getCurrentUTC().minusMinutes(5));
+        job.setUpdatedAt(TimeUtil.getCurrentUTC().minusMinutes(5));
+        var scanner = Mockito.mock(Scanner.class);
+        when(scanner.isAsync()).thenReturn(true);
+        when(scanner.getTimeoutMinutes()).thenReturn(60);
+        when(scannerRegistry.getScanner("argus")).thenReturn(scanner);
+        when(scanJobRepository.findByStatusIn(any())).thenReturn(List.of(job));
+    }
+
+    @Test
+    void watchdog_leavesAPollingChainThatHoldsItsLease() throws Exception {
+        asyncJobWithinItsTimeout();
+        when(scanJobRepository.acquirePollLease(eq(4L), eq("ext"), isNull(), any(), any())).thenReturn(0);
+
+        newService(dsl).run(null);
+
+        verify(jobScheduler, never()).schedule(any(Instant.class), any(ScannerPollRequest.class));
+    }
+
+    @Test
+    void watchdog_restartsPolling_whenTheLeaseExpiredWithoutAChain() throws Exception {
+        asyncJobWithinItsTimeout();
+        when(scanJobRepository.acquirePollLease(eq(4L), eq("ext"), isNull(), any(), any())).thenReturn(1);
+
+        newService(dsl).run(null);
+
+        var lease = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(scanJobRepository).acquirePollLease(eq(4L), eq("ext"), isNull(), lease.capture(), any());
+        var request = ArgumentCaptor.forClass(ScannerPollRequest.class);
+        verify(jobScheduler).schedule(any(Instant.class), request.capture());
+        assertThat(ScannerPollRequest.leaseOf(request.getValue())).isEqualTo(lease.getValue());
     }
 
     @Test

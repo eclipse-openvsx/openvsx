@@ -189,13 +189,8 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
             // --- Async jobs: schedule a recovery poll ---
             if (scanner.isAsync() &&
                     (status == ScannerJob.JobStatus.SUBMITTED || status == ScannerJob.JobStatus.PROCESSING)) {
-                try {
-                    Instant pollTime = Instant.now().plusSeconds(10);
-                    jobScheduler.schedule(pollTime, new ScannerPollRequest(job.getId()));
+                if (restartPollingIfStopped(job)) {
                     asyncJobsScheduled++;
-                    logger.info("Scheduled recovery poll for job {} (scanner: {})", job.getId(), scannerType);
-                } catch (Exception e) {
-                    logger.warn("Failed to schedule recovery poll for job {}: {}", job.getId(), e.getMessage());
                 }
                 continue;
             }
@@ -654,24 +649,29 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
                     : job.getCreatedAt();
             long activeMinutes = Duration.between(baseline, now).toMinutes();
 
-            if (activeMinutes >= timeoutMinutes) {
-                var marked = markTimedOut(
-                        job,
-                        String.format(
-                                "Timeout: exceeded %d min limit (active: %d min)",
-                                timeoutMinutes,
-                                activeMinutes));
-                if (!marked) {
-                    continue;
+            if (activeMinutes < timeoutMinutes) {
+                // Covers a chain lost between restarts, e.g. a crash after handing on the lease but before scheduling
+                if (scanner.isAsync()) {
+                    restartPollingIfStopped(job);
                 }
-                completionService.checkCompletionSafely(job.getScanId());
-                timedOut++;
-                logger.error(
-                        "Job {} timed out: scanner={}, active={}min",
-                        job.getId(),
-                        job.getScannerType(),
-                        activeMinutes);
+                continue;
             }
+            var marked = markTimedOut(
+                    job,
+                    String.format(
+                            "Timeout: exceeded %d min limit (active: %d min)",
+                            timeoutMinutes,
+                            activeMinutes));
+            if (!marked) {
+                continue;
+            }
+            completionService.checkCompletionSafely(job.getScanId());
+            timedOut++;
+            logger.error(
+                    "Job {} timed out: scanner={}, active={}min",
+                    job.getId(),
+                    job.getScannerType(),
+                    activeMinutes);
         }
 
         // Fail concurrency-limited QUEUED jobs that have been waiting too long.
@@ -720,6 +720,39 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
         if (timedOut > 0) {
             logger.info("Timed out {} jobs", timedOut);
         }
+    }
+
+    /**
+     * Start a new polling chain for an async job whose chain stopped, i.e. whose poll lease is free or expired.
+     * A live chain keeps renewing its lease, so it is left alone.
+     *
+     * @return whether a new chain was started
+     */
+    private boolean restartPollingIfStopped(ScannerJob job) {
+        if (job.getExternalJobId() == null) {
+            return false;
+        }
+        Instant pollTime = Instant.now().plusSeconds(10);
+        var lease = ScannerPollRequest.leaseFor(pollTime);
+        var acquired = scanJobRepository.acquirePollLease(
+                job.getId(),
+                job.getExternalJobId(),
+                null,
+                lease,
+                TimeUtil.getCurrentUTC());
+        if (acquired == 0) {
+            return false;
+        }
+        afterCommit(() -> {
+            try {
+                jobScheduler.schedule(pollTime, new ScannerPollRequest(job.getId(), lease));
+                logger.info("Started a new polling chain for job {} (scanner: {})", job.getId(), job.getScannerType());
+            } catch (Exception e) {
+                logger.warn("Failed to schedule recovery poll for job {}: {}", job.getId(), e.getMessage());
+                scanJobRepository.clearPollLease(job.getId(), lease);
+            }
+        });
+        return true;
     }
 
     // Fails a timed-out job only while it still has the status and timestamps the timeout was computed from,

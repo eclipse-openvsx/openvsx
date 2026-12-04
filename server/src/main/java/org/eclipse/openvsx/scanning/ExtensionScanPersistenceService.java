@@ -446,18 +446,22 @@ public class ExtensionScanPersistenceService {
      * Fail a polled job reported failed by its scanner and record the ERROR result in one transaction, so an admin
      * retry cannot reset the job in between and receive the old attempt's result.
      *
-     * @return false, recording nothing, if the job already finished or no longer belongs to that submission
+     * @param lease the poll lease the failing poll holds
+     * @return false, recording nothing, if the job already finished, no longer belongs to that submission,
+     *         or is polled by another chain
      */
     @Transactional(TxType.REQUIRES_NEW)
     public boolean failSubmittedScannerJob(
             @NonNull ScannerJob job,
             @NonNull String externalJobId,
+            @NonNull LocalDateTime lease,
             @NonNull String errorMessage,
             @NonNull LocalDateTime startedAt
     ) {
         var marked = scannerJobRepository.markSubmissionFailed(
                 job.getId(),
                 externalJobId,
+                lease,
                 errorMessage,
                 TimeUtil.getCurrentUTC());
         if (marked == 0) {
