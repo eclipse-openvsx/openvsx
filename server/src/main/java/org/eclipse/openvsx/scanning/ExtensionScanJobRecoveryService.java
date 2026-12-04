@@ -170,11 +170,14 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
             if (scanner == null) {
                 // Scanner no longer exists - mark as REMOVED
                 logger.warn("Found orphaned job for removed scanner: {} scanId={}", scannerType, job.getScanId());
-                job.setStatus(ScannerJob.JobStatus.REMOVED);
-                job.setErrorMessage("Scanner '" + scannerType + "' removed from configuration");
-                job.setUpdatedAt(TimeUtil.getCurrentUTC());
-                scanJobRepository.save(job);
-                orphanedCount++;
+                var removed = scanJobRepository.markRemoved(
+                        job.getId(),
+                        List.of(job.getStatus()),
+                        "Scanner '" + scannerType + "' removed from configuration",
+                        TimeUtil.getCurrentUTC());
+                if (removed > 0) {
+                    orphanedCount++;
+                }
                 continue;
             }
 
@@ -196,11 +199,10 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
             }
 
             // --- Sync jobs stuck in PROCESSING: reset to QUEUED ---
-            if (!scanner.isAsync() && job.getStatus() == ScannerJob.JobStatus.PROCESSING) {
+            if (!scanner.isAsync() && job.getStatus() == ScannerJob.JobStatus.PROCESSING
+                    && scanJobRepository.requeueProcessing(job.getId(), TimeUtil.getCurrentUTC()) > 0) {
+                // In memory only, so the QUEUED branch below enqueues it
                 job.setStatus(ScannerJob.JobStatus.QUEUED);
-                job.setUpdatedAt(TimeUtil.getCurrentUTC());
-                job.setRecoveryInProgress(false);
-                scanJobRepository.save(job);
                 syncJobsReset++;
                 logger.info("Reset stuck PROCESSING job {} to QUEUED (scanner: {})", job.getId(), scannerType);
             }
@@ -583,10 +585,10 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
                     completionService.checkCompletionSafely(job.getScanId());
                 }
             } else {
+                if (scanJobRepository.markRecoveryInProgress(job.getId(), TimeUtil.getCurrentUTC()) == 0) {
+                    continue; // claimed or recovered meanwhile
+                }
                 try {
-                    job.setRecoveryInProgress(true);
-                    job.setUpdatedAt(TimeUtil.getCurrentUTC());
-                    scanJobRepository.save(job);
 
                     jobScheduler.enqueue(
                             new ScannerInvocationRequest(
@@ -596,7 +598,6 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
                     logger.info("Re-enqueued stuck job: scanId={}, scanner={}", job.getScanId(), job.getScannerType());
                 } catch (Exception e) {
                     logger.error("Failed to re-enqueue job {}", job.getScanId());
-                    job.setRecoveryInProgress(false);
                     if (markFailed(job, "Recovery failed: " + e.getMessage())) {
                         completionService.checkCompletionSafely(job.getScanId());
                     }

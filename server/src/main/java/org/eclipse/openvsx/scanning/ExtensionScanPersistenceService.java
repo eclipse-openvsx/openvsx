@@ -23,6 +23,7 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
@@ -33,6 +34,7 @@ import org.eclipse.openvsx.repositories.FileDecisionRepository;
 import org.eclipse.openvsx.repositories.RepositoryService;
 import org.eclipse.openvsx.repositories.ScanCheckResultRepository;
 import org.eclipse.openvsx.repositories.ScannerJobRepository;
+import org.eclipse.openvsx.util.ErrorResultException;
 import org.eclipse.openvsx.util.TimeUtil;
 
 import static jakarta.transaction.Transactional.TxType;
@@ -206,8 +208,12 @@ public class ExtensionScanPersistenceService {
         // Drop the stale check result so the retry's outcome is the only record the UI shows
         scanCheckResultRepository.deleteByScannerJobId(job.getId());
 
-        job.resetToQueued();
-        scannerJobRepository.save(job);
+        // Throwing rolls back the deletion above too
+        if (scannerJobRepository.resetForRetry(job.getId(), List.of(job.getStatus()), TimeUtil.getCurrentUTC()) == 0) {
+            throw new ErrorResultException(
+                    "Scanner job " + job.getId() + " changed concurrently, reload and retry",
+                    HttpStatus.CONFLICT);
+        }
 
         scan.resetToScanning();
         repositories.saveExtensionScan(scan);

@@ -14,6 +14,7 @@ package org.eclipse.openvsx.scanning;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.List;
 
 import org.jobrunr.jobs.annotations.Job;
 import org.jobrunr.jobs.lambdas.JobRequestHandler;
@@ -113,7 +114,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
         } catch (ScannerException e) {
             // Scanner unreachable or unusable response: keep polling instead of ending the chain.
             logger.warn("Transient error polling scan job {}: {}", scanJobId, e.getMessage());
-            retryPollLater(scanJobId, pollContext.scanner(), e);
+            retryPollLater(scanJobId, pollContext.scanner(), pollContext.submission(), e);
         } catch (Exception e) {
             // Error during polling - clear lease so job can be polled again
             logger.error("Error polling scan job " + scanJobId, e);
@@ -164,8 +165,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
         if (!scanner.isAsync()) {
             // Sync scanner shouldn't be in pending state
             logger.warn("Sync scanner found in pending jobs: {}", job.getScannerType());
-            job.setPollLeaseUntil(null);
-            scanJobRepository.save(job);
+            scanJobRepository.clearPollLease(job.getId());
             return null;
         }
 
@@ -173,7 +173,11 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
         String externalJobId = job.getExternalJobId();
         if (externalJobId == null) {
             logger.error("Scan job {} has null external job ID, cannot poll", scanJobId);
-            markJobFailed(job, "Missing external job ID");
+            scanJobRepository.markFailed(
+                    job.getId(),
+                    List.of(job.getStatus()),
+                    "Missing external job ID",
+                    TimeUtil.getCurrentUTC());
             return null;
         }
 
@@ -200,7 +204,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
             case FAILED -> handleFailedStatus(job, scanner, submission);
             case PROCESSING, SUBMITTED -> {
                 job.setErrorMessage(null);
-                handleProcessingStatus(job, scanner);
+                handleProcessingStatus(job, scanner, submission);
             }
             case COMPLETED -> {
             } // Handled separately via saveCompletedResults
@@ -257,7 +261,12 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
     /**
      * Record a failed poll and schedule the next one. Attempts count towards max-attempts, so this is bounded.
      */
-    private void retryPollLater(long scanJobId, Scanner scanner, ScannerException error) {
+    private void retryPollLater(
+            long scanJobId,
+            Scanner scanner,
+            Scanner.Submission submission,
+            ScannerException error
+    ) {
         ScannerJob job = scanJobRepository.findById(scanJobId).orElse(null);
         if (job == null || job.getStatus().isTerminal()) {
             return;
@@ -265,17 +274,14 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
 
         String message = "Poll failed: " + error.getMessage();
         job.setErrorMessage(message.length() > 500 ? message.substring(0, 500) : message);
-        handleProcessingStatus(job, scanner);
+        handleProcessingStatus(job, scanner, submission);
     }
 
     /**
      * Clear job lease after an error.
      */
     private void clearJobLease(long scanJobId) {
-        scanJobRepository.findById(scanJobId).ifPresent(job -> {
-            job.setPollLeaseUntil(null);
-            scanJobRepository.save(job);
-        });
+        scanJobRepository.clearPollLease(scanJobId);
     }
 
     /**
@@ -292,7 +298,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
         if (!UNCONFIRMED_FAILURE.equals(job.getErrorMessage())) {
             logger.warn("Scan job {} reported an error status, confirming on next poll", job.getId());
             job.setErrorMessage(UNCONFIRMED_FAILURE);
-            handleProcessingStatus(job, scanner);
+            handleProcessingStatus(job, scanner, submission);
             return;
         }
 
@@ -304,7 +310,9 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
 
         logger.error("Scan job {} failed at external scanner: {}", job.getId(), errorMessage);
         LocalDateTime startedAt = job.getUpdatedAt();
-        markJobFailed(job, errorMessage);
+        if (!markJobFailed(job.getId(), submission, errorMessage)) {
+            return;
+        }
 
         // Record scanner job result for audit trail
         persistenceService.recordScannerJobResult(
@@ -346,7 +354,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
      * Uses scanner's poll config for interval, backoff, and max attempts.
      * Falls back to defaults if scanner has no poll config.
      */
-    private void handleProcessingStatus(ScannerJob job, Scanner scanner) {
+    private void handleProcessingStatus(ScannerJob job, Scanner scanner, Scanner.Submission submission) {
         // Get poll config from scanner, or use default if not specified
         var pollConfig = scanner.getPollConfig();
         if (pollConfig == null) {
@@ -364,17 +372,22 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
                     "Scan job {} exceeded max poll attempts ({}), marking as failed",
                     job.getId(),
                     maxAttempts);
-            markJobFailed(job, "Exceeded max poll attempts (" + maxAttempts + ")");
-            completionService.checkCompletionSafely(job.getScanId());
+            if (markJobFailed(job.getId(), submission, "Exceeded max poll attempts (" + maxAttempts + ")")) {
+                completionService.checkCompletionSafely(job.getScanId());
+            }
             return;
         }
 
-        // Update job status — do NOT bump updatedAt here so it preserves the
-        // submission time (set in handleSubmittedScan). This is important for
-        // accurate duration display and timeout calculation.
-        job.setStatus(ScannerJob.JobStatus.PROCESSING);
-        job.setPollLeaseUntil(null); // No lease needed with self-scheduling
-        scanJobRepository.save(job);
+        // Does not bump updatedAt, which holds the submission time used for duration display and timeouts
+        var updated = scanJobRepository.updatePollState(
+                job.getId(),
+                submission.externalJobId(),
+                attempts,
+                job.getErrorMessage());
+        if (updated == 0) {
+            logger.debug("Scan job {} finished or was resubmitted meanwhile, not polling again", job.getId());
+            return;
+        }
 
         // Calculate delay based on poll config
         int delaySeconds = calculatePollDelay(attempts, pollConfig);
@@ -428,13 +441,17 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
     }
 
     /**
-     * Mark a job as failed with error message.
+     * Mark a job as failed with error message, unless it finished or was resubmitted meanwhile.
      */
-    private void markJobFailed(ScannerJob job, String errorMessage) {
-        job.setStatus(ScannerJob.JobStatus.FAILED);
-        job.setErrorMessage(errorMessage);
-        job.setPollLeaseUntil(null); // Clear lease - no more polling needed
-        job.setUpdatedAt(TimeUtil.getCurrentUTC());
-        scanJobRepository.save(job);
+    private boolean markJobFailed(long jobId, Scanner.Submission submission, String errorMessage) {
+        var marked = scanJobRepository.markSubmissionFailed(
+                jobId,
+                submission.externalJobId(),
+                errorMessage,
+                TimeUtil.getCurrentUTC());
+        if (marked == 0) {
+            logger.debug("Scan job {} finished or was resubmitted meanwhile, not failing it", jobId);
+        }
+        return marked > 0;
     }
 }

@@ -196,6 +196,64 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
         assertEquals("PROCESSING", statusOf(job));
     }
 
+    // ---- polling, recovery and admin retry ----
+
+    @Test
+    void pollState_isRecordedForTheCurrentSubmission_withoutTouchingTheSubmissionTime() {
+        var job = persistJob(ScannerJob.JobStatus.SUBMITTED);
+
+        assertEquals(1, jobs.updatePollState(job.getId(), EXTERNAL_ID, 3, "Poll failed: 502"));
+
+        assertEquals("PROCESSING", statusOf(job));
+        assertEquals(
+                3,
+                jdbc.queryForObject("SELECT poll_attempts FROM scan_job WHERE id = ?", Integer.class, job.getId()));
+        assertEquals(
+                NOW,
+                jdbc.queryForObject("SELECT updated_at FROM scan_job WHERE id = ?", LocalDateTime.class, job.getId()));
+    }
+
+    @Test
+    void stalePoll_cannotTouchAFailedOrResubmittedJob() {
+        var failed = persistJob(ScannerJob.JobStatus.FAILED);
+        var resubmitted = persistJob(ScannerJob.JobStatus.SUBMITTED);
+
+        assertEquals(0, jobs.updatePollState(failed.getId(), EXTERNAL_ID, 3, null));
+        assertEquals(0, jobs.markSubmissionFailed(resubmitted.getId(), "ext-0", "External scan failed", NOW));
+
+        assertEquals("FAILED", statusOf(failed));
+        assertEquals("SUBMITTED", statusOf(resubmitted));
+    }
+
+    @Test
+    void startupRequeue_leavesAJobThatCompletedMeanwhile() {
+        var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        assertNotNull(persistence.completeScannerJob(job, null, threatIn("extension/main.js"), true, NOW));
+
+        assertEquals(0, jobs.requeueProcessing(job.getId(), NOW));
+        assertEquals(0, jobs.markRemoved(job.getId(), List.of(ScannerJob.JobStatus.PROCESSING), "removed", NOW));
+        assertEquals("COMPLETE", statusOf(job));
+    }
+
+    @Test
+    void stuckQueuedJob_isFlaggedForRecoveryOnlyOnce() {
+        var job = persistSyncJob(ScannerJob.JobStatus.QUEUED);
+
+        assertEquals(1, jobs.markRecoveryInProgress(job.getId(), NOW));
+        assertEquals(0, jobs.markRecoveryInProgress(job.getId(), NOW));
+    }
+
+    @Test
+    void adminRetry_resetsTheJobOnce_andLosesAgainstAConcurrentReset() {
+        var job = persistJob(ScannerJob.JobStatus.FAILED);
+
+        assertEquals(1, jobs.resetForRetry(job.getId(), List.of(ScannerJob.JobStatus.FAILED), NOW));
+        assertEquals(0, jobs.resetForRetry(job.getId(), List.of(ScannerJob.JobStatus.FAILED), NOW));
+
+        assertEquals("QUEUED", statusOf(job));
+        assertNull(jdbc.queryForObject("SELECT external_job_id FROM scan_job WHERE id = ?", String.class, job.getId()));
+    }
+
     private int failFrom(ScannerJob job, ScannerJob.JobStatus observed) {
         return jobs.markFailed(job.getId(), List.of(observed), "Timeout", NOW);
     }

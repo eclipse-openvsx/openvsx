@@ -162,6 +162,105 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     );
 
     /**
+     * Atomically fail a polled job while it still belongs to the given submission.
+     * Returns 0 if the job is gone, terminal, or was reset or resubmitted meanwhile.
+     */
+    @Modifying
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.status = 'FAILED', j.errorMessage = :errorMessage, j.pollLeaseUntil = null, "
+                + "j.updatedAt = :now WHERE j.id = :id AND j.externalJobId = :externalJobId "
+                + "AND j.status IN ('SUBMITTED', 'PROCESSING')"
+    )
+    int markSubmissionFailed(
+            @Param("id") long id,
+            @Param("externalJobId") String externalJobId,
+            @Param("errorMessage") String errorMessage,
+            @Param("now") LocalDateTime now
+    );
+
+    /**
+     * Atomically record another poll of a job while it still belongs to the given submission.
+     * Leaves updatedAt alone, since it holds the submission time used for timeouts.
+     * Returns 0 if the job is gone, terminal, or was reset or resubmitted meanwhile.
+     */
+    @Modifying
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.status = 'PROCESSING', j.pollAttempts = :pollAttempts, "
+                + "j.errorMessage = :errorMessage, j.pollLeaseUntil = null "
+                + "WHERE j.id = :id AND j.externalJobId = :externalJobId AND j.status IN ('SUBMITTED', 'PROCESSING')"
+    )
+    int updatePollState(
+            @Param("id") long id,
+            @Param("externalJobId") String externalJobId,
+            @Param("pollAttempts") int pollAttempts,
+            @Param("errorMessage") String errorMessage
+    );
+
+    /**
+     * Clear a job's poll lease. Touches no other column, so it cannot undo a concurrent status change.
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE ScannerJob j SET j.pollLeaseUntil = null WHERE j.id = :id")
+    int clearPollLease(@Param("id") long id);
+
+    /**
+     * Atomically mark a job REMOVED while it is still in one of the statuses the caller observed.
+     */
+    @Modifying
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.status = 'REMOVED', j.errorMessage = :errorMessage, j.updatedAt = :now "
+                + "WHERE j.id = :id AND j.status IN :from"
+    )
+    int markRemoved(
+            @Param("id") long id,
+            @Param("from") Collection<ScannerJob.JobStatus> from,
+            @Param("errorMessage") String errorMessage,
+            @Param("now") LocalDateTime now
+    );
+
+    /**
+     * Atomically move a sync job left PROCESSING (e.g. by a restart) back to QUEUED.
+     */
+    @Modifying
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.status = 'QUEUED', j.recoveryInProgress = false, j.updatedAt = :now "
+                + "WHERE j.id = :id AND j.status = 'PROCESSING'"
+    )
+    int requeueProcessing(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    /**
+     * Atomically flag a QUEUED job as being recovered, unless another recovery already flagged it.
+     */
+    @Modifying
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.recoveryInProgress = true, j.updatedAt = :now "
+                + "WHERE j.id = :id AND j.status = 'QUEUED' AND j.recoveryInProgress = false"
+    )
+    int markRecoveryInProgress(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    /**
+     * Atomically reset a job for an admin retry while it is still in one of the statuses the caller observed.
+     */
+    @Modifying
+    @Transactional
+    @Query(
+        "UPDATE ScannerJob j SET j.status = 'QUEUED', j.errorMessage = null, j.externalJobId = null, "
+                + "j.pollAttempts = 0, j.pollLeaseUntil = null, j.recoveryInProgress = false, "
+                + "j.createdAt = :now, j.updatedAt = :now WHERE j.id = :id AND j.status IN :from"
+    )
+    int resetForRetry(
+            @Param("id") long id,
+            @Param("from") Collection<ScannerJob.JobStatus> from,
+            @Param("now") LocalDateTime now
+    );
+
+    /**
      * Find QUEUED jobs for a scanner type, ordered oldest first.
      * Used by the concurrency dispatcher to pick jobs in FIFO order.
      * Pass Pageable to limit results to the number of available slots.

@@ -219,4 +219,23 @@ class ExtensionScanJobRecoveryServiceTest extends AbstractPostgresContainerTest 
         verify(completionService, never()).checkCompletionSafely(anyString());
         verify(scanJobRepository, never()).save(any());
     }
+
+    @Test
+    void stuckQueuedJob_isNotReenqueued_whenAnotherRecoveryFlaggedItMeanwhile() throws Exception {
+        var job = new ScannerJob();
+        job.setId(2);
+        job.setScanId("scan");
+        job.setScannerType("clamav");
+        job.setStatus(ScannerJob.JobStatus.QUEUED);
+        job.setCreatedAt(TimeUtil.getCurrentUTC().minusMinutes(10));
+        when(scanJobRepository.findByStatusAndCreatedAtBeforeAndRecoveryInProgressFalse(any(), any()))
+                .thenReturn(List.of(job));
+        when(scannerRegistry.getScanner("clamav")).thenReturn(Mockito.mock(Scanner.class));
+        when(scanJobRepository.markRecoveryInProgress(eq(2L), any())).thenReturn(0);
+
+        newService(dsl).run(null);
+
+        verifyNoInteractions(jobScheduler);
+        verify(scanJobRepository, never()).save(any());
+    }
 }
