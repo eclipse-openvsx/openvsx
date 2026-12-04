@@ -100,7 +100,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
             logger.debug("Scan job {} status: {}", scanJobId, status);
 
             // Phase 3: Handle based on status
-            // Note: processCompletedScan() has REQUIRES_NEW, so threats save in separate tx.
+            // Note: completeScannerJob() has REQUIRES_NEW, so the status and threats save in their own tx.
             // Other updates are single entity saves (auto-commit).
             if (status == Scanner.PollStatus.COMPLETED) {
                 // Fetch results (another HTTP call)
@@ -209,7 +209,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
 
     /**
      * Save results for a completed scan.
-     * Note: processCompletedScan() has REQUIRES_NEW so threats save in separate tx.
+     * Note: completeScannerJob() has REQUIRES_NEW so the status and threats save in their own tx.
      */
     private void saveCompletedResults(long scanJobId, Scanner scanner, Scanner.Result result) {
         ScannerJob job = scanJobRepository.findById(scanJobId).orElse(null);
@@ -224,19 +224,16 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
         // preserved because handleProcessingStatus no longer bumps updatedAt.
         LocalDateTime startedAt = job.getUpdatedAt();
 
-        // Mark job complete and clear lease
-        job.setStatus(ScannerJob.JobStatus.COMPLETE);
-        job.setErrorMessage(null);
-        job.setPollLeaseUntil(null);
-        job.setUpdatedAt(TimeUtil.getCurrentUTC());
-        scanJobRepository.save(job);
-
-        // Process result: save threats, determine check result, record audit
-        var processed = persistenceService.processCompletedScan(
+        // Status, threats and check result commit together, so no completion check sees COMPLETE without them
+        var processed = persistenceService.completeScannerJob(
                 job,
                 result,
                 scanner.enforcesThreats(),
                 startedAt);
+        if (processed == null) {
+            logger.debug("Scan job {} reached a terminal status meanwhile, discarding results", job.getId());
+            return;
+        }
 
         // Log based on result
         if (processed.threatCount() == 0) {
