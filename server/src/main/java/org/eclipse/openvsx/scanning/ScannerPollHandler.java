@@ -304,21 +304,15 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
                 : "External scan failed (no details from scanner)";
 
         logger.error("Scan job {} failed at external scanner: {}", job.getId(), errorMessage);
-        LocalDateTime startedAt = job.getUpdatedAt();
-        if (!markJobFailed(job.getId(), submission, errorMessage)) {
+        // Status and audit result commit together
+        if (!persistenceService.failSubmittedScannerJob(
+                job,
+                submission.externalJobId(),
+                errorMessage,
+                job.getUpdatedAt())) {
+            logger.debug("Scan job {} finished or was resubmitted meanwhile, not failing it", job.getId());
             return;
         }
-
-        // Record scanner job result for audit trail
-        persistenceService.recordScannerJobResult(
-                job.getScanId(),
-                job,
-                ScanCheckResult.CheckResult.ERROR,
-                startedAt,
-                null, // filesScanned
-                0, // threatCount
-                errorMessage,
-                errorMessage);
 
         // Still check completion - might need to mark scan as errored
         completionService.checkCompletionSafely(job.getScanId());

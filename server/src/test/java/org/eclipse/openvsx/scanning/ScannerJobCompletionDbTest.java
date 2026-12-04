@@ -314,6 +314,33 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
     }
 
     @Test
+    void reportedFailure_failsTheJob_andRecordsTheErrorTogether() {
+        var job = persistJob(ScannerJob.JobStatus.PROCESSING);
+
+        assertTrue(persistence.failSubmittedScannerJob(job, EXTERNAL_ID, "External scan failed", NOW));
+
+        assertEquals("FAILED", statusOf(job));
+        assertEquals(1, checkResultCount(job));
+    }
+
+    @Test
+    void reportedFailureOfAnEarlierSubmission_recordsNothing() {
+        var job = persistJob(ScannerJob.JobStatus.PROCESSING);
+
+        assertFalse(persistence.failSubmittedScannerJob(job, "ext-0", "External scan failed", NOW));
+
+        assertEquals("PROCESSING", statusOf(job));
+        assertEquals(0, checkResultCount(job));
+    }
+
+    private int checkResultCount(ScannerJob job) {
+        return jdbc.queryForObject(
+                "SELECT count(*) FROM scan_check_result WHERE scan_id = ?",
+                Integer.class,
+                Long.parseLong(job.getScanId()));
+    }
+
+    @Test
     void startupRequeue_leavesAJobThatCompletedMeanwhile() {
         var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
         assertNotNull(persistence.completeScannerJob(job, null, threatIn("extension/main.js"), true, NOW));
