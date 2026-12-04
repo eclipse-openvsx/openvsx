@@ -28,6 +28,7 @@ import SearchIcon from '@mui/icons-material/Search';
 import StorageIcon from '@mui/icons-material/Storage';
 import StraightenIcon from '@mui/icons-material/Straighten';
 import TroubleshootIcon from '@mui/icons-material/Troubleshoot';
+import VerifiedIcon from '@mui/icons-material/Verified';
 import HistoryIcon from '@mui/icons-material/History';
 import PersonIcon from '@mui/icons-material/Person';
 import SecurityIcon from '@mui/icons-material/Security';
@@ -63,6 +64,9 @@ const SearchExplainAdmin = lazy(() =>
 );
 const StatisticsAdmin = lazy(() => import('./statistics/statistics').then(m => ({ default: m.StatisticsAdmin })));
 const NameSquatting = lazy(() => import('./name-squatting/name-squatting').then(m => ({ default: m.NameSquatting })));
+const TrustedPublishersAdmin = lazy(() =>
+    import('./trusted-publishers/trusted-publishers').then(m => ({ default: m.TrustedPublishersAdmin }))
+);
 const AccessControl = lazy(() => import('./access-control/access-control').then(m => ({ default: m.AccessControl })));
 
 const navConfig: NavEntry[] = [
@@ -89,6 +93,13 @@ const navConfig: NavEntry[] = [
                 name: 'Publisher',
                 icon: <PersonIcon />,
                 description: 'Search for publishers and revoke their contributions',
+                permission: 'manage_publishers'
+            },
+            {
+                path: AdminDashboardRoutes.TRUSTED_PUBLISHERS,
+                name: 'Trusted publishers',
+                icon: <VerifiedIcon />,
+                description: 'Browse the workflows registered to publish without an access token',
                 permission: 'manage_publishers'
             },
             {
@@ -418,6 +429,14 @@ export const AdminDashboard: FunctionComponent<AdminDashboardProps> = props => {
                                         element={
                                             <Guard user={user} permission='manage_publishers'>
                                                 <PublisherAdmin />
+                                            </Guard>
+                                        }
+                                    />
+                                    <Route
+                                        path='/trusted-publishers'
+                                        element={
+                                            <Guard user={user} permission='manage_publishers'>
+                                                <TrustedPublishersAdmin />
                                             </Guard>
                                         }
                                     />

@@ -468,6 +468,17 @@ class RepositoryServiceSmokeTest extends AbstractPostgresContainerTest {
                 () -> repositories.findTrustedPublishersByExtension(extension),
                 () -> repositories.findTrustedPublishersByNamespaceAndCreatedBy(namespace, userData),
                 () -> repositories.findTrustedPublisher(1L),
+                () -> repositories.searchTrustedPublisherIds(
+                        new TrustedPublisherJooqRepository.Filter(
+                                "namespace",
+                                "extension",
+                                "repository",
+                                "provider",
+                                TrustedPublisherJooqRepository.Status.EXPIRED),
+                        NOW,
+                        page),
+                () -> repositories.findTrustedPublishers(List.of(1L)),
+                () -> repositories.countTrustedPublishersByProvider(NOW),
                 () -> repositories.deleteTrustedPublisher(trustedPublisher),
                 () -> repositories.deleteExpiredPendingTrustedPublishers(NOW),
                 () -> repositories.findPublisherAgreementEvents(userData.getId()),

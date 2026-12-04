@@ -12,6 +12,7 @@ Releases up to and including v1.2.0 were backfilled from the GitHub release note
 - The `NAME_SIMILARITY` scanner flags a version whose name or display name resembles another namespace's active extension, after publication and by default without enforcing; configured by `ovsx.scanning.name-similarity.*` ([#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
 - `/admin/name-squatting/collisions` and `/admin/name-squatting/allowlist` let admins with `manage_extensions` review look-alike extensions and allow pairs that are not squatting ([#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
 - **Upgrade:** `V1_86` creates the `pg_trgm` extension and `V1_87` builds three indexes `CONCURRENTLY`, which delays the first start but not writes; Flyway now takes its PostgreSQL advisory lock per session, so a pooler must run in session mode ([doc/deployment.md](../doc/deployment.md#name-similarity-indexes), [#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
+- `GET /admin/trusted-publishers` and `GET /admin/trusted-publishers/overview` let admins (`manage_publishers`) search every trusted publisher in the registry and check the trusted publishing setup ([#2277](https://github.com/eclipse-openvsx/openvsx/issues/2277))
 
 ### Deprecated
 

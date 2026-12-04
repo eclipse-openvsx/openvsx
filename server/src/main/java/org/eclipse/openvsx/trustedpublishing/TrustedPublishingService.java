@@ -23,10 +23,13 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.nimbusds.jwt.JWTParser;
@@ -34,9 +37,13 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.persistence.LockModeType;
 import jakarta.transaction.Transactional;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
 import org.springframework.stereotype.Service;
@@ -47,8 +54,12 @@ import org.eclipse.openvsx.entities.Namespace;
 import org.eclipse.openvsx.entities.TrustedPublisher;
 import org.eclipse.openvsx.entities.UserData;
 import org.eclipse.openvsx.json.AccessTokenJson;
+import org.eclipse.openvsx.json.AdminTrustedPublisherJson;
+import org.eclipse.openvsx.json.AdminTrustedPublishingJson;
+import org.eclipse.openvsx.json.AdminTrustedPublishingJson.ProviderState;
 import org.eclipse.openvsx.json.ResultJson;
 import org.eclipse.openvsx.repositories.RepositoryService;
+import org.eclipse.openvsx.repositories.TrustedPublisherJooqRepository;
 import org.eclipse.openvsx.trustedpublishing.github.GitHubTrustedPublishingProvider;
 import org.eclipse.openvsx.trustedpublishing.gitlab.GitLabTrustedPublishingProvider;
 import org.eclipse.openvsx.util.ErrorResultException;
@@ -71,6 +82,8 @@ public class TrustedPublishingService {
     private final EntityManager entityManager;
 
     private final Map<String, TrustedPublishingProviderSupport> providers;
+    // for display only: unlike providers, also set while trusted publishing is disabled
+    private final Map<String, TrustedPublishingProviderSupport> configuredProviders;
 
     @Autowired
     public TrustedPublishingService(
@@ -79,7 +92,8 @@ public class TrustedPublishingService {
             AccessTokenService tokens,
             EntityManager entityManager
     ) {
-        this(config, repositories, tokens, entityManager, config.isEnabled() ? createProviders(config) : Map.of());
+        this(config, repositories, tokens, entityManager,
+                config.isEnabled() ? createProviders(config, null) : Map.of());
         if (config.isEnabled()) {
             warnAboutUnknownActiveProviders(config);
         }
@@ -98,26 +112,47 @@ public class TrustedPublishingService {
         this.tokens = requireNonNull(tokens);
         this.entityManager = requireNonNull(entityManager);
         this.providers = providers;
+        // display only, so a provider that cannot be built must not fail the startup of a disabled feature
+        this.configuredProviders = config.isEnabled()
+                ? providers
+                : createProviders(
+                        config,
+                        (providerId, exc) -> logger.warn(
+                                "Ignoring trusted publishing provider {}: {}",
+                                providerId,
+                                exc.getMessage()));
     }
 
     /**
      * GitHub is a single, hard-wired provider; every configured GitLab instance becomes one of its own.
+     *
+     * @param onInvalid given, skips a GitLab instance whose definition is invalid instead of throwing
      */
-    private static Map<String, TrustedPublishingProviderSupport> createProviders(TrustedPublishingConfig config) {
+    private static Map<String, TrustedPublishingProviderSupport> createProviders(
+            TrustedPublishingConfig config,
+            @Nullable BiConsumer<String, IllegalArgumentException> onInvalid
+    ) {
         // insertion-ordered, so the providers are always offered in the same order: GitHub first, then the
         // GitLab instances as configured. An unordered map would reshuffle the list on every restart.
         var providers = new LinkedHashMap<String, TrustedPublishingProviderSupport>();
         providers.put(GitHubTrustedPublishingProvider.PROVIDER_ID, new GitHubTrustedPublishingProvider(config));
-        config.getGitlab()
-                .forEach(
-                        (providerId, instance) -> providers.put(
+        config.getGitlab().forEach((providerId, instance) -> {
+            try {
+                providers.put(
+                        providerId,
+                        new GitLabTrustedPublishingProvider(
+                                config,
                                 providerId,
-                                new GitLabTrustedPublishingProvider(
-                                        config,
-                                        providerId,
-                                        instance.getName(),
-                                        instance.getUrl(),
-                                        instance.getIssuer())));
+                                instance.getName(),
+                                instance.getUrl(),
+                                instance.getIssuer()));
+            } catch (IllegalArgumentException exc) {
+                if (onInvalid == null) {
+                    throw exc;
+                }
+                onInvalid.accept(providerId, exc);
+            }
+        });
         return Collections.unmodifiableMap(providers);
     }
 
@@ -283,6 +318,109 @@ public class TrustedPublishingService {
         }
         repositories.deleteTrustedPublisher(publisher);
         return ResultJson.success("Deleted trusted publisher for namespace " + namespace.getName() + ".");
+    }
+
+    /**
+     * Searches the registrations of the whole registry, for the admin dashboard. Unlike the owners' list it
+     * includes registrations of inactive providers, and it works while trusted publishing is disabled, so
+     * registrations left behind stay visible.
+     *
+     * @param status {@code active}, {@code pending} or {@code expired}; blank matches all of them
+     */
+    public Page<AdminTrustedPublisherJson> searchTrustedPublishers(
+            @Nullable String namespace,
+            @Nullable String extension,
+            @Nullable String repository,
+            @Nullable String provider,
+            @Nullable String status,
+            Pageable pageable
+    ) {
+        var statusFilter = switch (status == null ? "" : status.trim()) {
+            case "" -> null;
+            case "active" -> TrustedPublisherJooqRepository.Status.ACTIVE;
+            case "pending" -> TrustedPublisherJooqRepository.Status.PENDING;
+            case "expired" -> TrustedPublisherJooqRepository.Status.EXPIRED;
+            default -> throw new ErrorResultException("Unsupported status: " + status, HttpStatus.BAD_REQUEST);
+        };
+        for (var order : pageable.getSort()) {
+            if (!TrustedPublisherJooqRepository.SORT_PROPERTIES.contains(order.getProperty())) {
+                throw new ErrorResultException(
+                        "Unsupported sort property: " + order.getProperty(),
+                        HttpStatus.BAD_REQUEST);
+            }
+        }
+
+        var filter = new TrustedPublisherJooqRepository.Filter(
+                namespace,
+                extension,
+                repository,
+                provider,
+                statusFilter);
+        var ids = repositories.searchTrustedPublisherIds(filter, TimeUtil.getCurrentUTC(), pageable);
+        var byId = repositories.findTrustedPublishers(ids.getContent()).stream()
+                .collect(Collectors.toMap(TrustedPublisher::getId, Function.identity()));
+        // a row deleted between the two queries is dropped rather than failing the page
+        var content = ids.getContent().stream()
+                .map(byId::get)
+                .filter(Objects::nonNull)
+                .map(this::toAdminJson)
+                .toList();
+        return new PageImpl<>(content, pageable, ids.getTotalElements());
+    }
+
+    /**
+     * The trusted publishing setup of this instance with the registrations of each provider, for admins.
+     * Works while trusted publishing is disabled, so its configuration can be checked before turning it on.
+     */
+    public AdminTrustedPublishingJson getAdminOverview() {
+        var counts = repositories.countTrustedPublishersByProvider(TimeUtil.getCurrentUTC());
+        var listedActive = config.getActiveProviders();
+        var ids = new LinkedHashSet<>(configuredProviders.keySet());
+        ids.addAll(listedActive);
+        ids.addAll(counts.keySet());
+        var overview = ids.stream()
+                .map(id -> {
+                    var provider = configuredProviders.get(id);
+                    var listed = listedActive.contains(id);
+                    var state = provider != null
+                            ? (listed ? ProviderState.ACTIVE : ProviderState.INACTIVE)
+                            : (listed ? ProviderState.UNCONFIGURED : ProviderState.REMOVED);
+                    var count = counts.getOrDefault(id, TrustedPublisherJooqRepository.StatusCounts.NONE);
+                    return new AdminTrustedPublishingJson.Provider(
+                            id,
+                            provider != null ? provider.getProviderName() : null,
+                            provider != null ? provider.getProviderUrl() : null,
+                            provider != null ? provider.getOidcIssuer() : null,
+                            state,
+                            count.active(),
+                            count.pending(),
+                            count.expired());
+                })
+                .toList();
+        var audience = config.getAudience();
+        return new AdminTrustedPublishingJson(
+                config.isEnabled(),
+                audience == null || audience.isBlank() ? null : audience,
+                config.getTokenExpiration().toSeconds(),
+                overview);
+    }
+
+    private AdminTrustedPublisherJson toAdminJson(TrustedPublisher publisher) {
+        var extension = publisher.getExtension();
+        var provider = configuredProviders.get(publisher.getProvider());
+        var expiry = publisher.getRegistrationCodeExpiry();
+        return new AdminTrustedPublisherJson(
+                publisher.getId(),
+                extension.getNamespace().getName(),
+                extension.getName(),
+                publisher.getProvider(),
+                provider != null ? provider.getProviderName() : null,
+                providerIsActive(publisher.getProvider()),
+                publisher.getRegistration(),
+                publisher.getCreatedBy().toUserJson(),
+                TimeUtil.toUTCString(publisher.getCreatedTimestamp()),
+                publisher.isPending(),
+                publisher.isPending() && expiry != null ? TimeUtil.toUTCString(expiry) : null);
     }
 
     /**

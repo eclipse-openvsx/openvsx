@@ -40,3 +40,26 @@ export const findRegistrationPathPair = (keys: string[]): PathPair | undefined =
     const present = new Set(keys);
     return REGISTRATION_PATH_PAIRS.find(pair => pair.every(key => present.has(key)));
 };
+
+/**
+ * A registration split the way it reads best: the repository path (e.g. "octocat/my-repo") and the
+ * remaining fields (e.g. "workflow: release.yml"), in the canonical order, blank values dropped.
+ */
+export const registrationParts = (registration: { [key: string]: string }): { path?: string; fields: string[] } => {
+    const reg = registration ?? {};
+    const keys = orderRegistrationKeys(Object.keys(reg)).filter(key => reg[key]?.trim());
+    const pair = findRegistrationPathPair(keys);
+    return {
+        path: pair?.map(key => reg[key]).join('/'),
+        fields: keys.filter(key => !pair?.includes(key)).map(key => `${key}: ${reg[key]}`)
+    };
+};
+
+// e.g. "octocat/my-repo · workflow: release.yml · environment: prod"
+export const registrationSummary = (registration: { [key: string]: string }): string => {
+    const { path, fields } = registrationParts(registration);
+    return [path, ...fields].filter(Boolean).join(' · ');
+};
+
+export const isRegistrationCodeExpired = (expiry?: string): boolean =>
+    expiry !== undefined && Date.parse(expiry) < Date.now();
