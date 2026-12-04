@@ -20,7 +20,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.http.HttpStatus;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.eclipse.openvsx.entities.ExtensionScan;
@@ -34,11 +33,10 @@ import org.eclipse.openvsx.repositories.FileDecisionRepository;
 import org.eclipse.openvsx.repositories.RepositoryService;
 import org.eclipse.openvsx.repositories.ScanCheckResultRepository;
 import org.eclipse.openvsx.repositories.ScannerJobRepository;
-import org.eclipse.openvsx.util.ErrorResultException;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
@@ -77,7 +75,7 @@ class ExtensionScanPersistenceServiceTest {
     }
 
     @Test
-    void resetJobForRetry_resetsTheJobFromTheStatusRead_andFlipsScanToScanning() {
+    void resetJobForRetry_resetsAFailedJob_andFlipsScanToScanning() {
         var scan = new ExtensionScan();
         scan.setId(10L);
         scan.setStatus(ScanStatus.ERRORED);
@@ -90,7 +88,7 @@ class ExtensionScanPersistenceServiceTest {
         when(scannerJobRepository.resetForRetry(eq(5L), eq(List.of(ScannerJob.JobStatus.FAILED)), any()))
                 .thenReturn(1);
 
-        svc.resetJobForRetry(scan, job);
+        assertThat(svc.resetJobForRetry(scan, job)).isTrue();
 
         assertThat(scan.getStatus()).isEqualTo(ScanStatus.SCANNING);
         assertThat(scan.getCompletedAt()).isNull();
@@ -100,7 +98,7 @@ class ExtensionScanPersistenceServiceTest {
     }
 
     @Test
-    void resetJobForRetry_answersConflict_whenTheJobChangedMeanwhile() {
+    void resetJobForRetry_changesNothing_whenTheJobChangedMeanwhile() {
         var scan = new ExtensionScan();
         scan.setId(10L);
         var job = new ScannerJob();
@@ -108,9 +106,9 @@ class ExtensionScanPersistenceServiceTest {
         job.setStatus(ScannerJob.JobStatus.FAILED);
         when(scannerJobRepository.resetForRetry(eq(5L), any(), any())).thenReturn(0);
 
-        var thrown = assertThrows(ErrorResultException.class, () -> svc.resetJobForRetry(scan, job));
+        assertThat(svc.resetJobForRetry(scan, job)).isFalse();
 
-        assertThat(thrown.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        verify(scanCheckResultRepository, never()).deleteByScannerJobId(anyLong());
         verify(repositories, never()).saveExtensionScan(any());
     }
 

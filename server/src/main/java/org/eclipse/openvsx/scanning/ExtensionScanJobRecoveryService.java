@@ -165,6 +165,7 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
 
         for (ScannerJob job : pendingJobs) {
             String scannerType = job.getScannerType();
+            var status = job.getStatus();
             Scanner scanner = scannerRegistry.getScanner(scannerType);
 
             if (scanner == null) {
@@ -172,7 +173,7 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
                 logger.warn("Found orphaned job for removed scanner: {} scanId={}", scannerType, job.getScanId());
                 var removed = scanJobRepository.markRemoved(
                         job.getId(),
-                        List.of(job.getStatus()),
+                        List.of(status),
                         "Scanner '" + scannerType + "' removed from configuration",
                         TimeUtil.getCurrentUTC());
                 if (removed > 0) {
@@ -185,8 +186,7 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
 
             // --- Async jobs: schedule a recovery poll ---
             if (scanner.isAsync() &&
-                    (job.getStatus() == ScannerJob.JobStatus.SUBMITTED ||
-                            job.getStatus() == ScannerJob.JobStatus.PROCESSING)) {
+                    (status == ScannerJob.JobStatus.SUBMITTED || status == ScannerJob.JobStatus.PROCESSING)) {
                 try {
                     Instant pollTime = Instant.now().plusSeconds(10);
                     jobScheduler.schedule(pollTime, new ScannerPollRequest(job.getId()));
@@ -199,10 +199,9 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
             }
 
             // --- Sync jobs stuck in PROCESSING: reset to QUEUED ---
-            if (!scanner.isAsync() && job.getStatus() == ScannerJob.JobStatus.PROCESSING
+            if (!scanner.isAsync() && status == ScannerJob.JobStatus.PROCESSING
                     && scanJobRepository.requeueProcessing(job.getId(), TimeUtil.getCurrentUTC()) > 0) {
-                // In memory only, so the QUEUED branch below enqueues it
-                job.setStatus(ScannerJob.JobStatus.QUEUED);
+                status = ScannerJob.JobStatus.QUEUED;
                 syncJobsReset++;
                 logger.info("Reset stuck PROCESSING job {} to QUEUED (scanner: {})", job.getId(), scannerType);
             }
@@ -210,7 +209,7 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
             // Concurrency-limited QUEUED jobs are left for the dispatcher.
             // Jobs beyond the batch limit stay QUEUED and will be picked up by
             // the watchdog on its next cycle
-            if (!scanner.isAsync() && job.getStatus() == ScannerJob.JobStatus.QUEUED
+            if (!scanner.isAsync() && status == ScannerJob.JobStatus.QUEUED
                     && scanner.getMaxConcurrency() <= 0) {
                 if (syncJobsRequeued >= MAX_PER_CYCLE) {
                     syncJobsDeferred++;
@@ -555,7 +554,7 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
         LocalDateTime fiveMinutesAgo = TimeUtil.getCurrentUTC().minusMinutes(5);
         LocalDateTime oneHourAgo = TimeUtil.getCurrentUTC().minusMinutes(60);
 
-        List<ScannerJob> stuckJobs = scanJobRepository.findByStatusAndCreatedAtBeforeAndRecoveryInProgressFalse(
+        List<ScannerJob> stuckJobs = scanJobRepository.findByStatusAndCreatedAtBefore(
                 ScannerJob.JobStatus.QUEUED,
                 fiveMinutesAgo);
 
@@ -578,9 +577,15 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
                 continue;
             }
 
+            // A re-enqueued job is left alone until the 1 hour limit, which also covers a lost re-enqueue
+            var expired = job.getCreatedAt().isBefore(oneHourAgo);
+            if (!expired && job.isRecoveryInProgress()) {
+                continue;
+            }
+
             processed++;
 
-            if (job.getCreatedAt().isBefore(oneHourAgo)) {
+            if (expired) {
                 if (markFailed(job, "Stuck in QUEUED for over 1 hour")) {
                     completionService.checkCompletionSafely(job.getScanId());
                 }

@@ -23,7 +23,6 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
@@ -34,7 +33,6 @@ import org.eclipse.openvsx.repositories.FileDecisionRepository;
 import org.eclipse.openvsx.repositories.RepositoryService;
 import org.eclipse.openvsx.repositories.ScanCheckResultRepository;
 import org.eclipse.openvsx.repositories.ScannerJobRepository;
-import org.eclipse.openvsx.util.ErrorResultException;
 import org.eclipse.openvsx.util.TimeUtil;
 
 import static jakarta.transaction.Transactional.TxType;
@@ -199,24 +197,23 @@ public class ExtensionScanPersistenceService {
     /**
      * Reset a FAILED scanner job back to QUEUED and flip the parent scan to
      * SCANNING so the completion service will process it once the job finishes.
+     * Returns false and changes nothing if the job is no longer FAILED.
      * <p>
      * Caller is expected to have already validated that {@code job} belongs to
-     * {@code scan}, that the job is FAILED, and that the scan is terminal.
+     * {@code scan} and that the scan is terminal.
      */
     @Transactional(TxType.REQUIRES_NEW)
-    public void resetJobForRetry(@NonNull ExtensionScan scan, @NonNull ScannerJob job) {
-        // Drop the stale check result so the retry's outcome is the only record the UI shows
-        scanCheckResultRepository.deleteByScannerJobId(job.getId());
-
-        // Throwing rolls back the deletion above too
-        if (scannerJobRepository.resetForRetry(job.getId(), List.of(job.getStatus()), TimeUtil.getCurrentUTC()) == 0) {
-            throw new ErrorResultException(
-                    "Scanner job " + job.getId() + " changed concurrently, reload and retry",
-                    HttpStatus.CONFLICT);
+    public boolean resetJobForRetry(@NonNull ExtensionScan scan, @NonNull ScannerJob job) {
+        if (scannerJobRepository
+                .resetForRetry(job.getId(), List.of(ScannerJob.JobStatus.FAILED), TimeUtil.getCurrentUTC()) == 0) {
+            return false;
         }
 
+        // Drop the stale check result so the retry's outcome is the only record the UI shows
+        scanCheckResultRepository.deleteByScannerJobId(job.getId());
         scan.resetToScanning();
         repositories.saveExtensionScan(scan);
+        return true;
     }
 
     /**

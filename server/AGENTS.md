@@ -54,6 +54,10 @@ Never `save()` a job loaded earlier to change it, not even right after a
 successful conditional update: that save is unguarded and overwrites whatever
 happened in between (#2301). `save()` is only for creating a job.
 
+The updates flush and clear the persistence context, so a job loaded before one
+is detached and stale afterwards: read it again instead of trusting its fields,
+and keep derived state in local variables rather than setting it on the job.
+
 ## VSIX parsing: the server is not the reader that matters
 
 The registry reads uploads with `java.util.zip.ZipFile`, but editors (VS Code,

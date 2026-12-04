@@ -283,17 +283,19 @@ public class ExtensionScanService {
      * flipped back to SCANNING so the completion service will pick up the
      * result, and a fresh JobRunr request is enqueued.
      *
-     * @throws ErrorResultException if the scan is not in a terminal state, the
-     *     job does not belong to the scan, or the job is not in FAILED status.
+     * @return false if the job stopped being FAILED meanwhile, in which case nothing changed
+     * @throws ErrorResultException if the job is not in FAILED status.
      */
-    public void retryFailedJob(@NonNull ExtensionScan scan, @NonNull ScannerJob job) {
-        if (job.getStatus().isActive()) {
+    public boolean retryFailedJob(@NonNull ExtensionScan scan, @NonNull ScannerJob job) {
+        if (job.getStatus() != ScannerJob.JobStatus.FAILED) {
             throw new ErrorResultException(
-                    "Cannot retry: this job is currently in an active state (current: " + job.getStatus() + ")");
+                    "Cannot retry: only failed jobs can be retried (current: " + job.getStatus() + ")");
         }
 
-        // reset the scan job for retry
-        persistenceService.resetJobForRetry(scan, job);
+        if (!persistenceService.resetJobForRetry(scan, job)) {
+            logger.info("Scanner job {} changed concurrently, not retrying it", job.getId());
+            return false;
+        }
 
         var scanner = scannerRegistry.getScanner(job.getScannerType());
         if (scanner == null) {
@@ -329,14 +331,16 @@ public class ExtensionScanService {
                         e.getMessage());
             }
         }
+        return true;
     }
 
     /**
      * Retry all FAILED scanner jobs for a terminal scan.
+     * Jobs that changed concurrently are skipped.
      *
      * @return the scan after it has been flipped back to SCANNING
      * @throws ErrorResultException if the scan is not terminal, has no jobs,
-     *     or has no failed jobs to retry.
+     *     has no failed jobs to retry, or none of them was still failed (409).
      */
     public ExtensionScan retryFailedJobs(@NonNull ExtensionScan scan) {
         if (!scan.getStatus().isCompleted()) {
@@ -362,7 +366,12 @@ public class ExtensionScanService {
             throw new ErrorResultException("No failed scanner jobs found for scan #" + scanId, HttpStatus.BAD_REQUEST);
         }
 
-        failedJobs.forEach(failedJob -> retryFailedJob(scan, failedJob));
+        var retried = failedJobs.stream().filter(failedJob -> retryFailedJob(scan, failedJob)).count();
+        if (retried == 0) {
+            throw new ErrorResultException(
+                    "Scanner jobs of scan #" + scanId + " changed concurrently, reload and retry",
+                    HttpStatus.CONFLICT);
+        }
         return scan;
     }
 

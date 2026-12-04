@@ -102,6 +102,7 @@ class ExtensionScanServiceTest {
         when(scanJobRepository.findByScanId("77")).thenReturn(List.of(failedJob));
         when(scannerRegistry.getScanner("CLAMAV_REST")).thenReturn(remoteScanner);
         when(remoteScanner.getMaxConcurrency()).thenReturn(0);
+        when(persistenceService.resetJobForRetry(scan, failedJob)).thenReturn(true);
 
         svc.retryFailedJobs(scan);
 
@@ -150,7 +151,7 @@ class ExtensionScanServiceTest {
             s.setStatus(ScanStatus.SCANNING);
             s.setCompletedAt(null);
             s.setErrorMessage(null);
-            return null;
+            return true;
         }).when(persistenceService).resetJobForRetry(eq(scan), any());
 
         when(scannerRegistry.getScanner("CLAMAV_REST")).thenReturn(remoteScanner);
@@ -165,6 +166,49 @@ class ExtensionScanServiceTest {
         assertThat(result.getErrorMessage()).isNull();
         verify(persistenceService, times(2)).resetJobForRetry(eq(scan), any());
         verify(jobScheduler, times(2)).enqueue(any(ScannerInvocationRequest.class));
+    }
+
+    @Test
+    void retryFailedJobs_skipsAJobThatChangedMeanwhile_andRetriesTheOthers() {
+        var scan = scanWithStatus(10L, ScanStatus.ERRORED);
+        var changed = job("10", ScannerJob.JobStatus.FAILED);
+        var failed = job("10", ScannerJob.JobStatus.FAILED);
+        changed.setId(1);
+        failed.setId(2);
+        when(scanJobRepository.findByScanId("10")).thenReturn(List.of(changed, failed));
+        when(persistenceService.resetJobForRetry(scan, changed)).thenReturn(false);
+        when(persistenceService.resetJobForRetry(scan, failed)).thenReturn(true);
+        when(scannerRegistry.getScanner("CLAMAV_REST")).thenReturn(remoteScanner);
+        when(remoteScanner.getMaxConcurrency()).thenReturn(0);
+
+        assertThat(svc.retryFailedJobs(scan)).isSameAs(scan);
+
+        verify(jobScheduler, times(1)).enqueue(any(ScannerInvocationRequest.class));
+    }
+
+    @Test
+    void retryFailedJobs_answersConflict_whenNoJobWasStillFailed() {
+        var scan = scanWithStatus(10L, ScanStatus.ERRORED);
+        when(scanJobRepository.findByScanId("10")).thenReturn(List.of(job("10", ScannerJob.JobStatus.FAILED)));
+        when(persistenceService.resetJobForRetry(eq(scan), any())).thenReturn(false);
+
+        assertThatThrownBy(() -> svc.retryFailedJobs(scan))
+                .isInstanceOf(ErrorResultException.class)
+                .satisfies(
+                        e -> assertThat(((ErrorResultException) e).getStatus())
+                                .isEqualTo(HttpStatus.CONFLICT));
+
+        verifyNoInteractions(jobScheduler);
+    }
+
+    @Test
+    void retryFailedJob_rejectsACompletedJob() {
+        var scan = scanWithStatus(1L, ScanStatus.PASSED);
+
+        assertThatThrownBy(() -> svc.retryFailedJob(scan, job("1", ScannerJob.JobStatus.COMPLETE)))
+                .isInstanceOf(ErrorResultException.class);
+
+        verifyNoInteractions(persistenceService, jobScheduler);
     }
 
     @Test
@@ -188,6 +232,7 @@ class ExtensionScanServiceTest {
 
         when(scannerRegistry.getScanner("CLAMAV_REST")).thenReturn(remoteScanner);
         when(remoteScanner.getMaxConcurrency()).thenReturn(0);
+        when(persistenceService.resetJobForRetry(scan, failedJob)).thenReturn(true);
 
         assertThatCode(() -> svc.retryFailedJob(scan, failedJob)).doesNotThrowAnyException();
 

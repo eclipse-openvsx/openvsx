@@ -14,7 +14,6 @@ package org.eclipse.openvsx.scanning;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.util.List;
 
 import org.jobrunr.jobs.annotations.Job;
 import org.jobrunr.jobs.lambdas.JobRequestHandler;
@@ -172,12 +171,8 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
         // Validate external job ID
         String externalJobId = job.getExternalJobId();
         if (externalJobId == null) {
-            logger.error("Scan job {} has null external job ID, cannot poll", scanJobId);
-            scanJobRepository.markFailed(
-                    job.getId(),
-                    List.of(job.getStatus()),
-                    "Missing external job ID",
-                    TimeUtil.getCurrentUTC());
+            // Reset or not yet resubmitted: this poll belongs to an earlier submission
+            logger.debug("Scan job {} has no external job ID, skipping stale poll", scanJobId);
             return null;
         }
 

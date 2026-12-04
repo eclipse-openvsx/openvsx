@@ -101,6 +101,36 @@ class ScannerPollHandlerTest {
     }
 
     @Test
+    void stalePollAfterAReset_writesNothing() throws Exception {
+        job.setExternalJobId(null);
+        job.setStatus(ScannerJob.JobStatus.QUEUED);
+
+        poll();
+
+        verify(scanner, never()).pollStatus(any());
+        verifyNoInteractions(persistence, scheduler, completion);
+        verify(repo, never()).markFailed(anyLong(), any(), any(), any());
+        verify(repo, never()).markSubmissionFailed(anyLong(), any(), any(), any());
+    }
+
+    @Test
+    void resubmissionDuringThePoll_isNotOverwrittenWithTheOldSubmission() throws Exception {
+        var resubmitted = new ScannerJob();
+        resubmitted.setId(1);
+        resubmitted.setScanId("scan");
+        resubmitted.setScannerType("argus");
+        resubmitted.setExternalJobId("ext-2");
+        resubmitted.setStatus(ScannerJob.JobStatus.SUBMITTED);
+        when(repo.findById(1L)).thenReturn(Optional.of(job), Optional.of(resubmitted));
+        when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.PROCESSING);
+
+        poll();
+
+        verify(repo).updatePollState(eq(1L), eq("ext"), anyInt(), any());
+        verify(repo, never()).updatePollState(anyLong(), eq("ext-2"), anyInt(), any());
+    }
+
+    @Test
     void jobTerminalMeanwhile_discardsResults() throws Exception {
         completeWith(Scanner.Result.clean());
         when(persistence.completeScannerJob(any(), any(), any(), anyBoolean(), any())).thenReturn(null);

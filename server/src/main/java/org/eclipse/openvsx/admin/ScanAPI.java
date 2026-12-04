@@ -688,6 +688,11 @@ public class ScanAPI {
         description = "Scan or scanner jobs were not found",
         content = @Content()
     )
+    @ApiResponse(
+        responseCode = "409",
+        description = "None of the failed jobs was still failed when retried",
+        content = @Content()
+    )
     public ResponseEntity<ScanResultJson> retryFailedScannerJobs(
             @PathVariable
             @Parameter(description = "Scan ID", example = "123") long scanId
