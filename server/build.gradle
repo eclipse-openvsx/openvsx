@@ -171,6 +171,8 @@ configurations.configureEach {
         force 'org.eclipse.parsson:parsson:[1.1.8,2.0)'
         // pulled in from google-cloud-storage, resolution rule added because of GHSA-xxph-c9ww-hj94
         force 'com.google.guava:guava:33.7.2-jre'
+        // pulled in from jedis, resolution rule added because of GHSA-ghc9-756g-vrcv
+        force 'org.json:json:20260814'
     }
 }
 
