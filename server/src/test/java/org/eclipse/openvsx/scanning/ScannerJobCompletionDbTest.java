@@ -324,6 +324,22 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
     }
 
     @Test
+    void lateWritesOfAnInvocation_doNotTouchTheAttemptStartupRecoveryRequeued() {
+        var original = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        // Real clock, so the new attempt's createdAt goes through the database's rounding
+        assertEquals(1, jobs.requeueProcessing(original.getId(), TimeUtil.getCurrentUTC()));
+        assertEquals(1, jobs.claimForProcessing(original.getId(), NOW));
+        var requeued = jobs.findById(original.getId()).orElseThrow();
+
+        assertNull(persistence.completeScannerJob(original, null, threatIn("extension/main.js"), true, NOW));
+        assertEquals(0, jobs.markFailedBeforeSubmission(original.getId(), original.getCreatedAt(), "timeout", NOW));
+        assertEquals("PROCESSING", statusOf(original));
+
+        assertNotNull(persistence.completeScannerJob(requeued, null, Scanner.Result.clean(), true, NOW));
+        assertEquals("COMPLETE", statusOf(original));
+    }
+
+    @Test
     void stuckQueuedJob_isFlaggedForRecoveryOnlyOnce() {
         var job = persistSyncJob(ScannerJob.JobStatus.QUEUED);
 

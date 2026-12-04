@@ -271,13 +271,15 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     );
 
     /**
-     * Atomically move a sync job left PROCESSING (e.g. by a restart) back to QUEUED.
+     * Atomically move a sync job left PROCESSING (e.g. by a restart) back to QUEUED as a new attempt.
+     * Resetting createdAt keeps a late write of the original invocation, possibly still running on another
+     * instance, from completing or failing the new attempt.
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Transactional
     @Query(
-        "UPDATE ScannerJob j SET j.status = 'QUEUED', j.recoveryInProgress = false, j.updatedAt = :now "
-                + "WHERE j.id = :id AND j.status = 'PROCESSING'"
+        "UPDATE ScannerJob j SET j.status = 'QUEUED', j.recoveryInProgress = false, "
+                + "j.createdAt = :now, j.updatedAt = :now WHERE j.id = :id AND j.status = 'PROCESSING'"
     )
     int requeueProcessing(@Param("id") long id, @Param("now") LocalDateTime now);
 
