@@ -28,6 +28,8 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import org.eclipse.openvsx.ExtensionService;
 import org.eclipse.openvsx.entities.ExtensionScan;
@@ -165,16 +167,20 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
 
         for (ScannerJob job : pendingJobs) {
             String scannerType = job.getScannerType();
+            var status = job.getStatus();
             Scanner scanner = scannerRegistry.getScanner(scannerType);
 
             if (scanner == null) {
                 // Scanner no longer exists - mark as REMOVED
                 logger.warn("Found orphaned job for removed scanner: {} scanId={}", scannerType, job.getScanId());
-                job.setStatus(ScannerJob.JobStatus.REMOVED);
-                job.setErrorMessage("Scanner '" + scannerType + "' removed from configuration");
-                job.setUpdatedAt(TimeUtil.getCurrentUTC());
-                scanJobRepository.save(job);
-                orphanedCount++;
+                var removed = scanJobRepository.markRemoved(
+                        job.getId(),
+                        List.of(status),
+                        "Scanner '" + scannerType + "' removed from configuration",
+                        TimeUtil.getCurrentUTC());
+                if (removed > 0) {
+                    orphanedCount++;
+                }
                 continue;
             }
 
@@ -182,8 +188,7 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
 
             // --- Async jobs: schedule a recovery poll ---
             if (scanner.isAsync() &&
-                    (job.getStatus() == ScannerJob.JobStatus.SUBMITTED ||
-                            job.getStatus() == ScannerJob.JobStatus.PROCESSING)) {
+                    (status == ScannerJob.JobStatus.SUBMITTED || status == ScannerJob.JobStatus.PROCESSING)) {
                 try {
                     Instant pollTime = Instant.now().plusSeconds(10);
                     jobScheduler.schedule(pollTime, new ScannerPollRequest(job.getId()));
@@ -196,11 +201,9 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
             }
 
             // --- Sync jobs stuck in PROCESSING: reset to QUEUED ---
-            if (!scanner.isAsync() && job.getStatus() == ScannerJob.JobStatus.PROCESSING) {
-                job.setStatus(ScannerJob.JobStatus.QUEUED);
-                job.setUpdatedAt(TimeUtil.getCurrentUTC());
-                job.setRecoveryInProgress(false);
-                scanJobRepository.save(job);
+            if (!scanner.isAsync() && status == ScannerJob.JobStatus.PROCESSING
+                    && scanJobRepository.requeueProcessing(job.getId(), TimeUtil.getCurrentUTC()) > 0) {
+                status = ScannerJob.JobStatus.QUEUED;
                 syncJobsReset++;
                 logger.info("Reset stuck PROCESSING job {} to QUEUED (scanner: {})", job.getId(), scannerType);
             }
@@ -208,23 +211,25 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
             // Concurrency-limited QUEUED jobs are left for the dispatcher.
             // Jobs beyond the batch limit stay QUEUED and will be picked up by
             // the watchdog on its next cycle
-            if (!scanner.isAsync() && job.getStatus() == ScannerJob.JobStatus.QUEUED
+            if (!scanner.isAsync() && status == ScannerJob.JobStatus.QUEUED
                     && scanner.getMaxConcurrency() <= 0) {
                 if (syncJobsRequeued >= MAX_PER_CYCLE) {
                     syncJobsDeferred++;
                     continue;
                 }
-                try {
-                    jobScheduler.enqueue(
-                            new ScannerInvocationRequest(
-                                    scannerType,
-                                    job.getExtensionVersionId(),
-                                    job.getScanId()));
-                    syncJobsRequeued++;
-                    logger.info("Re-enqueued QUEUED sync job {} (scanner: {})", job.getId(), scannerType);
-                } catch (Exception e) {
-                    logger.warn("Failed to re-enqueue sync job {}: {}", job.getId(), e.getMessage());
-                }
+                syncJobsRequeued++;
+                afterCommit(() -> {
+                    try {
+                        jobScheduler.enqueue(
+                                new ScannerInvocationRequest(
+                                        scannerType,
+                                        job.getExtensionVersionId(),
+                                        job.getScanId()));
+                        logger.info("Re-enqueued QUEUED sync job {} (scanner: {})", job.getId(), scannerType);
+                    } catch (Exception e) {
+                        logger.warn("Failed to re-enqueue sync job {}: {}", job.getId(), e.getMessage());
+                    }
+                });
             }
         }
 
@@ -243,6 +248,23 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
         if (syncJobsDeferred > 0) {
             logger.info("Deferred {} QUEUED sync jobs to watchdog (batch limit: {})", syncJobsDeferred, MAX_PER_CYCLE);
         }
+    }
+
+    /**
+     * Run an action once the current transaction commits, or right away outside one. Startup recovery runs in
+     * one transaction, and a job started by JobRunr must not read the status the recovery has not yet committed.
+     */
+    private void afterCommit(Runnable action) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            action.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                action.run();
+            }
+        });
     }
 
     /**
@@ -537,9 +559,9 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
 
     /**
      * Monitor stuck jobs and timeouts.
+     * Not transactional: each job update commits by itself, so a failing completion check cannot undo the others.
      */
     @Job(name = "Scan job watchdog", retries = 0)
-    @Transactional
     public void run(HandlerJobRequest<?> jobRequest) throws Exception {
         recoverStuckQueuedJobs();
         checkTimeouts();
@@ -553,7 +575,7 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
         LocalDateTime fiveMinutesAgo = TimeUtil.getCurrentUTC().minusMinutes(5);
         LocalDateTime oneHourAgo = TimeUtil.getCurrentUTC().minusMinutes(60);
 
-        List<ScannerJob> stuckJobs = scanJobRepository.findByStatusAndCreatedAtBeforeAndRecoveryInProgressFalse(
+        List<ScannerJob> stuckJobs = scanJobRepository.findByStatusAndCreatedAtBefore(
                 ScannerJob.JobStatus.QUEUED,
                 fiveMinutesAgo);
 
@@ -576,17 +598,23 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
                 continue;
             }
 
+            // A re-enqueued job is left alone until the 1 hour limit, which also covers a lost re-enqueue
+            var expired = job.getCreatedAt().isBefore(oneHourAgo);
+            if (!expired && job.isRecoveryInProgress()) {
+                continue;
+            }
+
             processed++;
 
-            if (job.getCreatedAt().isBefore(oneHourAgo)) {
+            if (expired) {
                 if (markTimedOut(job, "Stuck in QUEUED for over 1 hour")) {
                     completionService.checkCompletionSafely(job.getScanId());
                 }
             } else {
+                if (scanJobRepository.markRecoveryInProgress(job.getId(), TimeUtil.getCurrentUTC()) == 0) {
+                    continue; // claimed or recovered meanwhile
+                }
                 try {
-                    job.setRecoveryInProgress(true);
-                    job.setUpdatedAt(TimeUtil.getCurrentUTC());
-                    scanJobRepository.save(job);
 
                     jobScheduler.enqueue(
                             new ScannerInvocationRequest(
@@ -596,7 +624,6 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
                     logger.info("Re-enqueued stuck job: scanId={}, scanner={}", job.getScanId(), job.getScannerType());
                 } catch (Exception e) {
                     logger.error("Failed to re-enqueue job {}", job.getScanId());
-                    job.setRecoveryInProgress(false);
                     if (markFailed(job, "Recovery failed: " + e.getMessage())) {
                         completionService.checkCompletionSafely(job.getScanId());
                     }

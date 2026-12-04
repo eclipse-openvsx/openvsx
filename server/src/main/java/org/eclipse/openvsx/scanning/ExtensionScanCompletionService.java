@@ -25,7 +25,10 @@ import org.jobrunr.jobs.lambdas.JobRequestHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import org.eclipse.openvsx.ExtensionService;
 import org.eclipse.openvsx.entities.ExtensionScan;
@@ -65,6 +68,7 @@ public class ExtensionScanCompletionService implements JobRequestHandler<Handler
     private final ExtensionScanService scanService;
     private final RepositoryService repositories;
     private final ExtensionScanPersistenceService persistenceService;
+    private final TransactionTemplate newTransaction;
 
     public ExtensionScanCompletionService(
             ExtensionScanRepository scanRepository,
@@ -77,7 +81,8 @@ public class ExtensionScanCompletionService implements JobRequestHandler<Handler
             org.jobrunr.scheduling.JobRequestScheduler jobScheduler,
             ExtensionScanService scanService,
             RepositoryService repositories,
-            ExtensionScanPersistenceService persistenceService
+            ExtensionScanPersistenceService persistenceService,
+            PlatformTransactionManager transactionManager
     ) {
         this.scanRepository = scanRepository;
         this.scanJobRepository = scanJobRepository;
@@ -90,19 +95,20 @@ public class ExtensionScanCompletionService implements JobRequestHandler<Handler
         this.scanService = scanService;
         this.repositories = repositories;
         this.persistenceService = persistenceService;
+        this.newTransaction = new TransactionTemplate(transactionManager);
+        this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     /**
-     * Check completion for a single scan, catching and logging any errors.
+     * Check completion for a single scan in its own transaction, catching and logging any errors.
      * <p>
-     * Called inline after scanner jobs finish (within existing transaction).
-     * Errors are logged but don't fail the caller - the recovery service
-     * will catch any missed completions on next restart.
+     * Called inline after scanner jobs finish, outside a transaction, so the check sees their committed status.
+     * Errors, including a failed commit, are logged but don't fail the caller - the periodic
+     * completion job will catch any missed completions.
      */
-    @Transactional
     public void checkCompletionSafely(String scanId) {
         try {
-            checkSingleScanCompletion(scanId);
+            newTransaction.executeWithoutResult(status -> checkSingleScanCompletion(scanId));
         } catch (Exception e) {
             logger.warn("Failed inline completion check for scanId={}: {}", scanId, e.getMessage());
         }
@@ -115,7 +121,6 @@ public class ExtensionScanCompletionService implements JobRequestHandler<Handler
      * Also called directly by the recovery service.
      * <p>
      * Note: @Transactional needed for direct calls from recovery service.
-     * When called via checkCompletionSafely, participates in existing transaction.
      */
     @Transactional
     public void checkSingleScanCompletion(String scanId) {

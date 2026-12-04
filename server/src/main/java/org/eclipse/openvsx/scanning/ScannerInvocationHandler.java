@@ -168,7 +168,7 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
                     scannerType,
                     extensionVersionId,
                     e.getMessage());
-            if (markJobFailed(jobId, e)) {
+            if (markJobFailed(job, e)) {
                 completionService.checkCompletionSafely(scanId);
             }
             return;
@@ -176,7 +176,8 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
 
         // Phase 4: Save results (outside the scanner catch block).
         // DB failures here will propagate to JobRunr as an unhandled exception.
-        saveResults(jobId, invocation, scanner, scannerType, extensionVersionId);
+        // The job read before the scan identifies this attempt, so a retry started meanwhile is not overwritten.
+        saveResults(job, invocation, scanner, scannerType, extensionVersionId);
     }
 
     /**
@@ -233,15 +234,12 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
      * Save the scanner invocation results.
      */
     private void saveResults(
-            Long jobId,
+            ScannerJob job,
             Scanner.Invocation invocation,
             Scanner scanner,
             String scannerType,
             long extensionVersionId
     ) {
-        ScannerJob job = scanJobRepository.findById(jobId)
-                .orElseThrow(() -> new IllegalStateException("Job not found: " + jobId));
-
         // Determine the scan ID before processing (needed for completion check)
         String scanId = job.getScanId();
 
@@ -262,9 +260,10 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
     /**
      * Mark a job as failed after an exception.
      */
-    private boolean markJobFailed(Long jobId, Exception e) {
+    private boolean markJobFailed(ScannerJob job, Exception e) {
         return scanJobRepository.markFailedBeforeSubmission(
-                jobId,
+                job.getId(),
+                job.getCreatedAt(),
                 "Scanner invocation failed: " + e.getMessage(),
                 TimeUtil.getCurrentUTC()) > 0;
     }
@@ -350,7 +349,12 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
 
         // Mark job as submitted to external service (requires polling)
         if (scanJobRepository
-                .markSubmitted(job.getId(), externalJobId, fileHashesJson, TimeUtil.getCurrentUTC()) == 0) {
+                .markSubmitted(
+                        job.getId(),
+                        job.getCreatedAt(),
+                        externalJobId,
+                        fileHashesJson,
+                        TimeUtil.getCurrentUTC()) == 0) {
             logger.info(
                     "Scanner {} submission {} discarded, job {} is no longer processing (extension version: {})",
                     scannerType,

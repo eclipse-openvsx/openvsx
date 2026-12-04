@@ -33,6 +33,7 @@ import org.eclipse.openvsx.entities.ScanStatus;
 import org.eclipse.openvsx.entities.ScannerJob;
 import org.eclipse.openvsx.repositories.ScannerJobRepository;
 import org.eclipse.openvsx.search.SearchUtilService;
+import org.eclipse.openvsx.util.TimeUtil;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -174,8 +175,29 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
         var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
         assertEquals(1, failFrom(job, ScannerJob.JobStatus.PROCESSING));
 
-        assertEquals(0, jobs.markSubmitted(job.getId(), "ext-2", null, NOW));
+        assertEquals(0, jobs.markSubmitted(job.getId(), NOW, "ext-2", null, NOW));
         assertEquals("FAILED", statusOf(job));
+    }
+
+    @Test
+    void lateWritesOfAnEarlierAttempt_doNotTouchTheRetry() {
+        var earlier = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        assertEquals(1, failFrom(earlier, ScannerJob.JobStatus.PROCESSING));
+        // Real clock, so the retry's createdAt goes through the database's rounding
+        assertEquals(
+                1,
+                jobs.resetForRetry(earlier.getId(), List.of(ScannerJob.JobStatus.FAILED), TimeUtil.getCurrentUTC()));
+        assertEquals(1, jobs.claimForProcessing(earlier.getId(), NOW));
+        var retry = jobs.findById(earlier.getId()).orElseThrow();
+
+        assertNull(persistence.completeScannerJob(earlier, null, threatIn("extension/main.js"), true, NOW));
+        assertEquals(0, jobs.markSubmitted(earlier.getId(), earlier.getCreatedAt(), "ext-2", null, NOW));
+        assertEquals(0, jobs.markFailedBeforeSubmission(earlier.getId(), earlier.getCreatedAt(), "timeout", NOW));
+        assertEquals("PROCESSING", statusOf(earlier));
+        assertEquals(0, threatCount(earlier));
+
+        assertNotNull(persistence.completeScannerJob(retry, null, Scanner.Result.clean(), true, NOW));
+        assertEquals("COMPLETE", statusOf(earlier));
     }
 
     @Test
@@ -200,8 +222,8 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
     void duplicateInvocation_cannotTakeOverOrFailAPolledJob() {
         var job = persistJob(ScannerJob.JobStatus.PROCESSING);
 
-        assertEquals(0, jobs.markSubmitted(job.getId(), "ext-2", null, NOW));
-        assertEquals(0, jobs.markFailedBeforeSubmission(job.getId(), "boom", NOW));
+        assertEquals(0, jobs.markSubmitted(job.getId(), NOW, "ext-2", null, NOW));
+        assertEquals(0, jobs.markFailedBeforeSubmission(job.getId(), NOW, "boom", NOW));
         assertEquals("PROCESSING", statusOf(job));
         assertEquals(
                 EXTERNAL_ID,
@@ -260,6 +282,122 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
                 job.getUpdatedAt(),
                 "Timeout",
                 NOW);
+    }
+
+    // ---- polling, recovery and admin retry ----
+
+    @Test
+    void pollState_isRecordedForTheCurrentSubmission_withoutTouchingTheSubmissionTime() {
+        var job = persistJob(ScannerJob.JobStatus.SUBMITTED);
+
+        assertEquals(1, jobs.updatePollState(job.getId(), EXTERNAL_ID, 3, "Poll failed: 502"));
+
+        assertEquals("PROCESSING", statusOf(job));
+        assertEquals(
+                3,
+                jdbc.queryForObject("SELECT poll_attempts FROM scan_job WHERE id = ?", Integer.class, job.getId()));
+        assertEquals(
+                NOW,
+                jdbc.queryForObject("SELECT updated_at FROM scan_job WHERE id = ?", LocalDateTime.class, job.getId()));
+    }
+
+    @Test
+    void stalePoll_cannotTouchAFailedOrResubmittedJob() {
+        var failed = persistJob(ScannerJob.JobStatus.FAILED);
+        var resubmitted = persistJob(ScannerJob.JobStatus.SUBMITTED);
+
+        assertEquals(0, jobs.updatePollState(failed.getId(), EXTERNAL_ID, 3, null));
+        assertEquals(0, jobs.markSubmissionFailed(resubmitted.getId(), "ext-0", "External scan failed", NOW));
+
+        assertEquals("FAILED", statusOf(failed));
+        assertEquals("SUBMITTED", statusOf(resubmitted));
+    }
+
+    @Test
+    void reportedFailure_failsTheJob_andRecordsTheErrorTogether() {
+        var job = persistJob(ScannerJob.JobStatus.PROCESSING);
+
+        assertTrue(persistence.failSubmittedScannerJob(job, EXTERNAL_ID, "External scan failed", NOW));
+
+        assertEquals("FAILED", statusOf(job));
+        assertEquals(1, checkResultCount(job));
+    }
+
+    @Test
+    void reportedFailureOfAnEarlierSubmission_recordsNothing() {
+        var job = persistJob(ScannerJob.JobStatus.PROCESSING);
+
+        assertFalse(persistence.failSubmittedScannerJob(job, "ext-0", "External scan failed", NOW));
+
+        assertEquals("PROCESSING", statusOf(job));
+        assertEquals(0, checkResultCount(job));
+    }
+
+    private int checkResultCount(ScannerJob job) {
+        return jdbc.queryForObject(
+                "SELECT count(*) FROM scan_check_result WHERE scan_id = ?",
+                Integer.class,
+                Long.parseLong(job.getScanId()));
+    }
+
+    @Test
+    void adminRetry_dropsTheThreatsOfTheFailedAttempt() {
+        var job = persistJob(ScannerJob.JobStatus.PROCESSING);
+        assertNotNull(persistence.completeScannerJob(job, EXTERNAL_ID, threatIn("extension/main.js"), true, NOW));
+        // A job whose threats were left behind when it was failed, as the earlier race could do
+        jdbc.update("UPDATE scan_job SET status = 'FAILED' WHERE id = ?", job.getId());
+        var scan = em.find(ExtensionScan.class, Long.parseLong(job.getScanId()));
+        scan.setStatus(ScanStatus.ERRORED);
+
+        assertTrue(persistence.resetJobForRetry(scan, job));
+
+        assertEquals("QUEUED", statusOf(job));
+        assertEquals(0, threatCount(job));
+    }
+
+    @Test
+    void startupRequeue_leavesAJobThatCompletedMeanwhile() {
+        var job = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        assertNotNull(persistence.completeScannerJob(job, null, threatIn("extension/main.js"), true, NOW));
+
+        assertEquals(0, jobs.requeueProcessing(job.getId(), NOW));
+        assertEquals(0, jobs.markRemoved(job.getId(), List.of(ScannerJob.JobStatus.PROCESSING), "removed", NOW));
+        assertEquals("COMPLETE", statusOf(job));
+    }
+
+    @Test
+    void lateWritesOfAnInvocation_doNotTouchTheAttemptStartupRecoveryRequeued() {
+        var original = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        // Real clock, so the new attempt's createdAt goes through the database's rounding
+        assertEquals(1, jobs.requeueProcessing(original.getId(), TimeUtil.getCurrentUTC()));
+        assertEquals(1, jobs.claimForProcessing(original.getId(), NOW));
+        var requeued = jobs.findById(original.getId()).orElseThrow();
+
+        assertNull(persistence.completeScannerJob(original, null, threatIn("extension/main.js"), true, NOW));
+        assertEquals(0, jobs.markFailedBeforeSubmission(original.getId(), original.getCreatedAt(), "timeout", NOW));
+        assertEquals("PROCESSING", statusOf(original));
+
+        assertNotNull(persistence.completeScannerJob(requeued, null, Scanner.Result.clean(), true, NOW));
+        assertEquals("COMPLETE", statusOf(original));
+    }
+
+    @Test
+    void stuckQueuedJob_isFlaggedForRecoveryOnlyOnce() {
+        var job = persistSyncJob(ScannerJob.JobStatus.QUEUED);
+
+        assertEquals(1, jobs.markRecoveryInProgress(job.getId(), NOW));
+        assertEquals(0, jobs.markRecoveryInProgress(job.getId(), NOW));
+    }
+
+    @Test
+    void adminRetry_resetsTheJobOnce_andLosesAgainstAConcurrentReset() {
+        var job = persistJob(ScannerJob.JobStatus.FAILED);
+
+        assertEquals(1, jobs.resetForRetry(job.getId(), List.of(ScannerJob.JobStatus.FAILED), NOW));
+        assertEquals(0, jobs.resetForRetry(job.getId(), List.of(ScannerJob.JobStatus.FAILED), NOW));
+
+        assertEquals("QUEUED", statusOf(job));
+        assertNull(jdbc.queryForObject("SELECT external_job_id FROM scan_job WHERE id = ?", String.class, job.getId()));
     }
 
     private int failFrom(ScannerJob job, ScannerJob.JobStatus observed) {

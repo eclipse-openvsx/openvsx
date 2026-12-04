@@ -1389,6 +1389,10 @@ public class RepositoryService {
         return extensionThreatRepo.save(threat);
     }
 
+    public void deleteExtensionThreatsOfJob(long jobId) {
+        extensionThreatRepo.deleteByJobId(jobId);
+    }
+
     public Streamable<ExtensionThreat> findExtensionThreats(ExtensionScan scan) {
         return extensionThreatRepo.findByScan(scan);
     }

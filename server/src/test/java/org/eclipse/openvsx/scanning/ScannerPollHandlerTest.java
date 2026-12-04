@@ -26,7 +26,10 @@ import org.eclipse.openvsx.repositories.ScannerJobRepository;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.*;
 
 class ScannerPollHandlerTest {
@@ -56,6 +59,8 @@ class ScannerPollHandlerTest {
         when(repo.findById(1L)).thenReturn(Optional.of(job));
         when(registry.getScanner("argus")).thenReturn(scanner);
         when(scanner.isAsync()).thenReturn(true);
+        when(repo.updatePollState(anyLong(), any(), anyInt(), any())).thenReturn(1);
+        when(repo.markSubmissionFailed(anyLong(), any(), any(), any())).thenReturn(1);
     }
 
     private void poll() throws Exception {
@@ -96,6 +101,36 @@ class ScannerPollHandlerTest {
     }
 
     @Test
+    void stalePollAfterAReset_writesNothing() throws Exception {
+        job.setExternalJobId(null);
+        job.setStatus(ScannerJob.JobStatus.QUEUED);
+
+        poll();
+
+        verify(scanner, never()).pollStatus(any());
+        verifyNoInteractions(persistence, scheduler, completion);
+        verify(repo, never()).markFailed(anyLong(), any(), any(), any());
+        verify(repo, never()).markSubmissionFailed(anyLong(), any(), any(), any());
+    }
+
+    @Test
+    void resubmissionDuringThePoll_isNotOverwrittenWithTheOldSubmission() throws Exception {
+        var resubmitted = new ScannerJob();
+        resubmitted.setId(1);
+        resubmitted.setScanId("scan");
+        resubmitted.setScannerType("argus");
+        resubmitted.setExternalJobId("ext-2");
+        resubmitted.setStatus(ScannerJob.JobStatus.SUBMITTED);
+        when(repo.findById(1L)).thenReturn(Optional.of(job), Optional.of(resubmitted));
+        when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.PROCESSING);
+
+        poll();
+
+        verify(repo).updatePollState(eq(1L), eq("ext"), anyInt(), any());
+        verify(repo, never()).updatePollState(anyLong(), eq("ext-2"), anyInt(), any());
+    }
+
+    @Test
     void jobTerminalMeanwhile_discardsResults() throws Exception {
         completeWith(Scanner.Result.clean());
         when(persistence.completeScannerJob(any(), any(), any(), anyBoolean(), any())).thenReturn(null);
@@ -111,8 +146,8 @@ class ScannerPollHandlerTest {
 
         poll();
 
-        assertEquals(ScannerJob.JobStatus.PROCESSING, job.getStatus());
-        assertEquals(ScannerPollHandler.UNCONFIRMED_FAILURE, job.getErrorMessage());
+        verify(repo).updatePollState(1L, "ext", 1, ScannerPollHandler.UNCONFIRMED_FAILURE);
+        verify(repo, never()).markSubmissionFailed(anyLong(), any(), any(), any());
         verify(scheduler).schedule(any(Instant.class), any(ScannerPollRequest.class));
         verify(completion, never()).checkCompletionSafely(anyString());
     }
@@ -121,11 +156,33 @@ class ScannerPollHandlerTest {
     void secondConsecutiveErrorStatus_failsTheJob() throws Exception {
         job.setErrorMessage(ScannerPollHandler.UNCONFIRMED_FAILURE);
         when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.FAILED);
+        when(persistence.failSubmittedScannerJob(any(), any(), any(), any())).thenReturn(true);
 
         poll();
 
-        assertEquals(ScannerJob.JobStatus.FAILED, job.getStatus());
+        verify(persistence).failSubmittedScannerJob(eq(job), eq("ext"), startsWith("External scan failed"), any());
         verify(completion).checkCompletionSafely("scan");
+    }
+
+    @Test
+    void failureOfAJobThatMovedOnMeanwhile_recordsNothing() throws Exception {
+        job.setErrorMessage(ScannerPollHandler.UNCONFIRMED_FAILURE);
+        when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.FAILED);
+        when(persistence.failSubmittedScannerJob(any(), any(), any(), any())).thenReturn(false);
+
+        poll();
+
+        verify(completion, never()).checkCompletionSafely(anyString());
+    }
+
+    @Test
+    void pollOfAJobThatMovedOnMeanwhile_doesNotScheduleAnother() throws Exception {
+        when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.PROCESSING);
+        when(repo.updatePollState(anyLong(), any(), anyInt(), any())).thenReturn(0);
+
+        poll();
+
+        verify(scheduler, never()).schedule(any(Instant.class), any(ScannerPollRequest.class));
     }
 
     @Test
@@ -135,8 +192,7 @@ class ScannerPollHandlerTest {
 
         poll();
 
-        assertNull(job.getErrorMessage());
-        assertEquals(ScannerJob.JobStatus.PROCESSING, job.getStatus());
+        verify(repo).updatePollState(1L, "ext", 1, null);
     }
 
     @Test
@@ -145,8 +201,7 @@ class ScannerPollHandlerTest {
 
         assertDoesNotThrow(this::poll);
 
-        assertEquals(ScannerJob.JobStatus.PROCESSING, job.getStatus());
-        assertTrue(job.getErrorMessage().startsWith("Poll failed"));
+        verify(repo).updatePollState(eq(1L), eq("ext"), eq(1), startsWith("Poll failed"));
         verify(scheduler).schedule(any(Instant.class), any(ScannerPollRequest.class));
     }
 }

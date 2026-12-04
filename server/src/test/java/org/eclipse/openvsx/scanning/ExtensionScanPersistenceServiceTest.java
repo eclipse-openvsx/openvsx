@@ -36,7 +36,10 @@ import org.eclipse.openvsx.repositories.ScannerJobRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -73,44 +76,43 @@ class ExtensionScanPersistenceServiceTest {
     }
 
     @Test
-    void resetJobForRetry_resetsJobFieldsAndFlipsScanToScanning() {
-        var completedAt = LocalDateTime.of(2026, 1, 1, 12, 0);
+    void resetJobForRetry_resetsAFailedJob_andFlipsScanToScanning() {
         var scan = new ExtensionScan();
         scan.setId(10L);
         scan.setStatus(ScanStatus.ERRORED);
-        scan.setCompletedAt(completedAt);
+        scan.setCompletedAt(LocalDateTime.of(2026, 1, 1, 12, 0));
         scan.setErrorMessage("scanner timed out");
-
         var job = new ScannerJob();
+        job.setId(5L);
         job.setScanId("10");
-        job.setScannerType("CLAMAV_REST");
-        job.setExtensionVersionId(100L);
         job.setStatus(ScannerJob.JobStatus.FAILED);
-        job.setErrorMessage("connection refused");
-        job.setExternalJobId("ext-job-123");
-        job.setPollAttempts(7);
-        job.setPollLeaseUntil(LocalDateTime.of(2026, 1, 1, 11, 0));
-        job.setRecoveryInProgress(true);
+        when(scannerJobRepository.resetForRetry(eq(5L), eq(List.of(ScannerJob.JobStatus.FAILED)), any()))
+                .thenReturn(1);
 
-        svc.resetJobForRetry(scan, job);
+        assertThat(svc.resetJobForRetry(scan, job)).isTrue();
 
-        // Job is ready to be picked up again
-        assertThat(job.getStatus()).isEqualTo(ScannerJob.JobStatus.QUEUED);
-        assertThat(job.getErrorMessage()).isNull();
-        assertThat(job.getExternalJobId()).isNull();
-        assertThat(job.getPollAttempts()).isEqualTo(0);
-        assertThat(job.getPollLeaseUntil()).isNull();
-        assertThat(job.isRecoveryInProgress()).isFalse();
-        assertThat(job.getUpdatedAt()).isNotNull();
-
-        // Scan is re-opened so the completion service can finalize it once the job succeeds
         assertThat(scan.getStatus()).isEqualTo(ScanStatus.SCANNING);
         assertThat(scan.getCompletedAt()).isNull();
         assertThat(scan.getErrorMessage()).isNull();
+        verify(scanCheckResultRepository).deleteByScannerJobId(5L);
+        var order = inOrder(repositories);
+        order.verify(repositories).saveExtensionScan(scan);
+        order.verify(repositories).deleteExtensionThreatsOfJob(5L);
+    }
 
-        verify(scanCheckResultRepository).deleteByScannerJobId(job.getId());
-        verify(scannerJobRepository).save(job);
-        verify(repositories).saveExtensionScan(scan);
+    @Test
+    void resetJobForRetry_changesNothing_whenTheJobChangedMeanwhile() {
+        var scan = new ExtensionScan();
+        scan.setId(10L);
+        var job = new ScannerJob();
+        job.setId(5L);
+        job.setStatus(ScannerJob.JobStatus.FAILED);
+        when(scannerJobRepository.resetForRetry(eq(5L), any(), any())).thenReturn(0);
+
+        assertThat(svc.resetJobForRetry(scan, job)).isFalse();
+
+        verify(scanCheckResultRepository, never()).deleteByScannerJobId(anyLong());
+        verify(repositories, never()).saveExtensionScan(any());
     }
 
     // ========== processCompletedScan: isMalicious verdict vs scanner "enforced" setting ==========

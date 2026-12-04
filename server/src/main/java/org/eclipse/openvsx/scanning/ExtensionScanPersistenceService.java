@@ -197,20 +197,25 @@ public class ExtensionScanPersistenceService {
     /**
      * Reset a FAILED scanner job back to QUEUED and flip the parent scan to
      * SCANNING so the completion service will process it once the job finishes.
+     * Returns false and changes nothing if the job is no longer FAILED.
      * <p>
      * Caller is expected to have already validated that {@code job} belongs to
-     * {@code scan}, that the job is FAILED, and that the scan is terminal.
+     * {@code scan} and that the scan is terminal.
      */
     @Transactional(TxType.REQUIRES_NEW)
-    public void resetJobForRetry(@NonNull ExtensionScan scan, @NonNull ScannerJob job) {
-        // Drop the stale check result so the retry's outcome is the only record the UI shows
+    public boolean resetJobForRetry(@NonNull ExtensionScan scan, @NonNull ScannerJob job) {
+        if (scannerJobRepository
+                .resetForRetry(job.getId(), List.of(ScannerJob.JobStatus.FAILED), TimeUtil.getCurrentUTC()) == 0) {
+            return false;
+        }
+
+        // Drop the stale check result and threats so the retry's outcome is the only record the UI shows
+        // and the completion check judges; threats go after saving the scan, which cascades to them
         scanCheckResultRepository.deleteByScannerJobId(job.getId());
-
-        job.resetToQueued();
-        scannerJobRepository.save(job);
-
         scan.resetToScanning();
         repositories.saveExtensionScan(scan);
+        repositories.deleteExtensionThreatsOfJob(job.getId());
+        return true;
     }
 
     /**
@@ -438,11 +443,45 @@ public class ExtensionScanPersistenceService {
     ) {}
 
     /**
+     * Fail a polled job reported failed by its scanner and record the ERROR result in one transaction, so an admin
+     * retry cannot reset the job in between and receive the old attempt's result.
+     *
+     * @return false, recording nothing, if the job already finished or no longer belongs to that submission
+     */
+    @Transactional(TxType.REQUIRES_NEW)
+    public boolean failSubmittedScannerJob(
+            @NonNull ScannerJob job,
+            @NonNull String externalJobId,
+            @NonNull String errorMessage,
+            @NonNull LocalDateTime startedAt
+    ) {
+        var marked = scannerJobRepository.markSubmissionFailed(
+                job.getId(),
+                externalJobId,
+                errorMessage,
+                TimeUtil.getCurrentUTC());
+        if (marked == 0) {
+            return false;
+        }
+        recordScannerJobResult(
+                job.getScanId(),
+                job,
+                ScanCheckResult.CheckResult.ERROR,
+                startedAt,
+                null,
+                0,
+                errorMessage,
+                errorMessage);
+        return true;
+    }
+
+    /**
      * Mark a job COMPLETE and process its result in one transaction, so a failure while storing the
      * threats or the check result also leaves the job non-terminal and the result can be fetched again.
      *
+     * @param job the job as read before the scan; for a sync scanner its createdAt identifies the attempt
      * @param externalJobId the submission the result belongs to, as captured before fetching it, or {@code null}
-     *        for a sync scanner, whose job must still be PROCESSING
+     *        for a sync scanner, whose job must still be PROCESSING in the same attempt
      * @return the processed result, or {@code null} if the job already reached a terminal status or no longer
      *         belongs to that submission
      */
@@ -456,7 +495,7 @@ public class ExtensionScanPersistenceService {
     ) {
         var now = TimeUtil.getCurrentUTC();
         var marked = externalJobId == null
-                ? scannerJobRepository.markSyncComplete(job.getId(), now)
+                ? scannerJobRepository.markSyncComplete(job.getId(), job.getCreatedAt(), now)
                 : scannerJobRepository.markComplete(job.getId(), externalJobId, now);
         if (marked == 0) {
             return null;

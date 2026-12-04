@@ -31,6 +31,8 @@ import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.util.Streamable;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import org.eclipse.openvsx.AbstractPostgresContainerTest;
 import org.eclipse.openvsx.ExtensionService;
@@ -42,6 +44,7 @@ import org.eclipse.openvsx.util.TimeUtil;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
@@ -183,6 +186,33 @@ class ExtensionScanJobRecoveryServiceTest extends AbstractPostgresContainerTest 
         verify(service, never()).tryAcquireRecoveryLock();
     }
 
+    @Test
+    void recoverOnStartup_enqueuesARequeuedJobOnlyAfterItsTransactionCommits() {
+        var service = Mockito.spy(newService(dsl));
+        when(scanService.isEnabled()).thenReturn(true);
+        doReturn(true).when(service).tryAcquireRecoveryLock();
+        when(repositories.findExtensionScansByStatus(ArgumentMatchers.any())).thenReturn(Streamable.empty());
+        var job = new ScannerJob();
+        job.setId(5);
+        job.setScanId("scan");
+        job.setScannerType("clamav");
+        job.setStatus(ScannerJob.JobStatus.PROCESSING);
+        when(scanJobRepository.findByStatusIn(any())).thenReturn(List.of(job));
+        when(scannerRegistry.getScanner("clamav")).thenReturn(Mockito.mock(Scanner.class));
+        when(scanJobRepository.requeueProcessing(eq(5L), any())).thenReturn(1);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.recoverOnStartup();
+            verifyNoInteractions(jobScheduler);
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(jobScheduler).enqueue(any(ScannerInvocationRequest.class));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
     private ScannerJob timedOutJob() {
         var job = new ScannerJob();
         job.setId(1);
@@ -226,5 +256,65 @@ class ExtensionScanJobRecoveryServiceTest extends AbstractPostgresContainerTest 
 
         verify(completionService, never()).checkCompletionSafely(anyString());
         verify(scanJobRepository, never()).save(any());
+    }
+
+    @Test
+    void stuckQueuedJob_isNotReenqueued_whenAnotherRecoveryFlaggedItMeanwhile() throws Exception {
+        var job = new ScannerJob();
+        job.setId(2);
+        job.setScanId("scan");
+        job.setScannerType("clamav");
+        job.setStatus(ScannerJob.JobStatus.QUEUED);
+        job.setCreatedAt(TimeUtil.getCurrentUTC().minusMinutes(10));
+        when(scanJobRepository.findByStatusAndCreatedAtBefore(any(), any())).thenReturn(List.of(job));
+        when(scannerRegistry.getScanner("clamav")).thenReturn(Mockito.mock(Scanner.class));
+        when(scanJobRepository.markRecoveryInProgress(eq(2L), any())).thenReturn(0);
+
+        newService(dsl).run(null);
+
+        verifyNoInteractions(jobScheduler);
+        verify(scanJobRepository, never()).save(any());
+    }
+
+    @Test
+    void reenqueuedQueuedJob_isLeftAloneUntilTheHourLimit() throws Exception {
+        var job = flaggedQueuedJob(10);
+
+        newService(dsl).run(null);
+
+        verifyNoInteractions(jobScheduler);
+        verify(scanJobRepository, never()).markRecoveryInProgress(anyLong(), any());
+        verify(scanJobRepository, never()).markTimedOut(eq(job.getId()), any(), any(), any(), anyString(), any());
+    }
+
+    @Test
+    void reenqueuedQueuedJob_thatNeverStarted_failsAfterTheHourLimit() throws Exception {
+        var job = flaggedQueuedJob(61);
+        when(scanJobRepository.markTimedOut(eq(2L), any(), any(), any(), anyString(), any())).thenReturn(1);
+
+        newService(dsl).run(null);
+
+        verify(scanJobRepository)
+                .markTimedOut(
+                        eq(2L),
+                        eq(List.of(ScannerJob.JobStatus.QUEUED)),
+                        eq(job.getCreatedAt()),
+                        any(),
+                        eq("Stuck in QUEUED for over 1 hour"),
+                        any());
+        verify(completionService).checkCompletionSafely(job.getScanId());
+    }
+
+    private ScannerJob flaggedQueuedJob(int ageMinutes) {
+        var job = new ScannerJob();
+        job.setId(2);
+        job.setScanId("scan");
+        job.setScannerType("clamav");
+        job.setStatus(ScannerJob.JobStatus.QUEUED);
+        job.setRecoveryInProgress(true);
+        job.setCreatedAt(TimeUtil.getCurrentUTC().minusMinutes(ageMinutes));
+        when(scanJobRepository.findByStatusAndCreatedAtBefore(any(), any())).thenReturn(List.of(job));
+        when(scannerRegistry.getScanner("clamav")).thenReturn(Mockito.mock(Scanner.class));
+        return job;
     }
 }

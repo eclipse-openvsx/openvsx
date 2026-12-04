@@ -17,6 +17,9 @@ import java.util.List;
 import jakarta.persistence.EntityManager;
 import org.jobrunr.scheduling.JobRequestScheduler;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.UnexpectedRollbackException;
 
 import org.eclipse.openvsx.ExtensionService;
 import org.eclipse.openvsx.entities.Extension;
@@ -32,7 +35,9 @@ import org.eclipse.openvsx.repositories.ExtensionThreatRepository;
 import org.eclipse.openvsx.repositories.RepositoryService;
 import org.eclipse.openvsx.repositories.ScannerJobRepository;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 class ExtensionScanCompletionServiceTest {
@@ -46,6 +51,7 @@ class ExtensionScanCompletionServiceTest {
     private final ScannerRegistry registry = mock(ScannerRegistry.class);
     private final ExtensionScanService scanService = mock(ExtensionScanService.class);
     private final RepositoryService repositories = mock(RepositoryService.class);
+    private final PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
     private final ExtensionScanCompletionService service = new ExtensionScanCompletionService(
             scanRepository,
             jobRepository,
@@ -57,7 +63,8 @@ class ExtensionScanCompletionServiceTest {
             mock(JobRequestScheduler.class),
             scanService,
             repositories,
-            mock(ExtensionScanPersistenceService.class));
+            mock(ExtensionScanPersistenceService.class),
+            txManager);
 
     @Test
     void threatsOfAJobThatDidNotComplete_doNotQuarantine() {
@@ -94,6 +101,22 @@ class ExtensionScanCompletionServiceTest {
 
         verify(publishService).activateExtension(extVersion, extensionService);
         verify(scanService, never()).quarantineScan(any());
+    }
+
+    @Test
+    void safeCheck_runsInItsOwnTransaction() {
+        service.checkCompletionSafely("1");
+
+        verify(txManager).getTransaction(
+                argThat(def -> def.getPropagationBehavior() == TransactionDefinition.PROPAGATION_REQUIRES_NEW));
+        verify(txManager).commit(any());
+    }
+
+    @Test
+    void safeCheck_swallowsAFailedCommit() {
+        doThrow(new UnexpectedRollbackException("rollback-only")).when(txManager).commit(any());
+
+        assertDoesNotThrow(() -> service.checkCompletionSafely("1"));
     }
 
     private ScannerJob job(long id, String scannerType, ScannerJob.JobStatus status) {

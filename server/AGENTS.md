@@ -40,6 +40,25 @@ This is issue #989, reported as a concurrent write to an extension being
 reverted on a *read* path, leaving extensions inactive. Treat a new `merge` as
 something to argue for in the pull request description.
 
+## Scanner job status: conditional updates only
+
+Scanner handlers, the timeout watchdog, startup recovery and admin retry all
+write `scan_job` concurrently. Change a job's status only through the
+conditional `@Modifying` updates in `ScannerJobRepository` (`claimForProcessing`,
+`markComplete`, `markFailed`, ...): each sets every field it changes in one
+statement and requires the status the caller acted on, plus the submission ID
+where a scanner response is involved (for a sync scanner, the `createdAt` of the
+attempt, which an admin retry and a startup requeue reset). A result of 0 means the job moved on;
+discard the work instead of retrying the write.
+
+Never `save()` a job loaded earlier to change it, not even right after a
+successful conditional update: that save is unguarded and overwrites whatever
+happened in between (#2301). `save()` is only for creating a job.
+
+The updates flush and clear the persistence context, so a job loaded before one
+is detached and stale afterwards: read it again instead of trusting its fields,
+and keep derived state in local variables rather than setting it on the job.
+
 ## VSIX parsing: the server is not the reader that matters
 
 The registry reads uploads with `java.util.zip.ZipFile`, but editors (VS Code,

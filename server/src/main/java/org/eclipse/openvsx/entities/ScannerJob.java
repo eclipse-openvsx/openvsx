@@ -17,8 +17,6 @@ import java.util.Objects;
 
 import jakarta.persistence.*;
 
-import org.eclipse.openvsx.util.TimeUtil;
-
 /**
  * Represents a scan job in the database.
  * Each scan job tracks the status of a specific scanner's work on an extension version.
@@ -250,23 +248,6 @@ public class ScannerJob {
 
     public void setFileHashesJson(String fileHashesJson) {
         this.fileHashesJson = fileHashesJson;
-    }
-
-    /**
-     * Resets this {@code ScannerJob} instance back to status {@code QUEUED}
-     * to retry a specific scanner job.
-     */
-    public void resetToQueued() {
-        setStatus(ScannerJob.JobStatus.QUEUED);
-        setErrorMessage(null);
-        setExternalJobId(null);
-        setPollAttempts(0);
-        setPollLeaseUntil(null);
-        setRecoveryInProgress(false);
-
-        var now = TimeUtil.getCurrentUTC();
-        setCreatedAt(now);
-        setUpdatedAt(now);
     }
 
     @Override
