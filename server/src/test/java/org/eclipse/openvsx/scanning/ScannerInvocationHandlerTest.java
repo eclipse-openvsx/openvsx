@@ -115,11 +115,27 @@ class ScannerInvocationHandlerTest {
 
         handler.run(new ScannerInvocationRequest("clamav", 7, "scan"));
 
-        verify(repo).markFailed(
-                eq(1L),
-                eq(java.util.List.of(ScannerJob.JobStatus.PROCESSING)),
-                eq("Scanner invocation failed: boom"),
-                any());
+        verify(repo).markFailedBeforeSubmission(eq(1L), eq("Scanner invocation failed: boom"), any());
         verify(repo, never()).save(any());
+    }
+
+    @Test
+    void failedInvocationAfterTheJobMovedOn_skipsTheCompletionCheck() throws Exception {
+        when(scanner.startScan(any())).thenThrow(new RuntimeException("boom"));
+        when(repo.markFailedBeforeSubmission(anyLong(), anyString(), any())).thenReturn(0);
+
+        handler.run(new ScannerInvocationRequest("clamav", 7, "scan"));
+
+        verify(completion, never()).checkCompletionSafely(anyString());
+    }
+
+    @Test
+    void duplicateInvocationOfASubmittedJob_doesNotScanAgain() throws Exception {
+        job.setExternalJobId("ext");
+
+        handler.run(new ScannerInvocationRequest("clamav", 7, "scan"));
+
+        verify(scanner, never()).startScan(any());
+        verify(repo, never()).markFailedBeforeSubmission(anyLong(), anyString(), any());
     }
 }

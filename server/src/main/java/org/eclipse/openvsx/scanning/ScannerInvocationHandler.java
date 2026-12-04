@@ -139,6 +139,12 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
             return;
         }
 
+        // A duplicate invocation must not resubmit a job that is already being polled
+        if (job.getExternalJobId() != null) {
+            logger.debug("Job {} already submitted, skipping", jobId);
+            return;
+        }
+
         // For unlimited scanners with QUEUED jobs, claim immediately (existing behavior)
         if (job.getStatus() == ScannerJob.JobStatus.QUEUED) {
             int claimed = scanJobRepository.claimForProcessing(jobId, TimeUtil.getCurrentUTC());
@@ -162,8 +168,9 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
                     scannerType,
                     extensionVersionId,
                     e.getMessage());
-            markJobFailed(jobId, e);
-            completionService.checkCompletionSafely(scanId);
+            if (markJobFailed(jobId, e)) {
+                completionService.checkCompletionSafely(scanId);
+            }
             return;
         }
 
@@ -255,12 +262,11 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
     /**
      * Mark a job as failed after an exception.
      */
-    private void markJobFailed(Long jobId, Exception e) {
-        scanJobRepository.markFailed(
+    private boolean markJobFailed(Long jobId, Exception e) {
+        return scanJobRepository.markFailedBeforeSubmission(
                 jobId,
-                List.of(ScannerJob.JobStatus.PROCESSING),
                 "Scanner invocation failed: " + e.getMessage(),
-                TimeUtil.getCurrentUTC());
+                TimeUtil.getCurrentUTC()) > 0;
     }
 
     /**
