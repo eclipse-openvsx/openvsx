@@ -159,8 +159,8 @@ sudo systemctl reload nginx
 
 ## Name Similarity Indexes
 
-Migration `V1_87` builds three indexes with `CREATE INDEX CONCURRENTLY`, so writes such as publishing go on while they build. The server does not finish starting until they are built, and a concurrent build also waits for every transaction already open in the database, so a long-running query elsewhere delays the start. Allow for that in a startup or liveness probe; during a rolling upgrade, the instances still on the previous version keep serving.
+Migrations `V1_87` and `V1_89` build their indexes with `CREATE INDEX CONCURRENTLY`, so writes such as publishing go on while they build. The server does not finish starting until they are built, and a concurrent build also waits for every transaction already open in the database, so a long-running query elsewhere delays the start. Allow for that in a startup or liveness probe; during a rolling upgrade, the instances still on the previous version keep serving.
 
 Flyway runs this migration outside a transaction and takes its lock per session rather than per transaction (`FlywayConfig`). Connect the server to PostgreSQL directly or through a pooler in session mode: with transaction pooling, such as PgBouncer's `pool_mode = transaction`, a session lock does not reliably keep two instances from migrating at once.
 
-An instance stopped mid-build leaves an invalid index behind, which the migration drops and rebuilds on the next start. If a build fails with an error instead, Flyway records `V1_87` as failed and refuses to start until `flyway repair` removes that record; the next start then runs the migration again.
+An instance stopped mid-build leaves an invalid index behind, which the migration drops and rebuilds on the next start. If a build fails with an error instead, Flyway records that migration as failed and refuses to start until `flyway repair` removes that record; the next start then runs the migration again.

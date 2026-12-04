@@ -36,7 +36,9 @@ import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.ExtensionNames;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.Match;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.Probe;
+import org.eclipse.openvsx.repositories.NamespaceSimilarityJooqRepository;
 import org.eclipse.openvsx.repositories.RepositoryService;
+import org.eclipse.openvsx.scanning.NameSimilarityCheckConfig;
 import org.eclipse.openvsx.scanning.NameSimilarityCheckScanner;
 import org.eclipse.openvsx.util.ErrorResultException;
 import org.eclipse.openvsx.util.LogService;
@@ -60,7 +62,13 @@ class NameSquattingServiceAllowTest {
     NameSimilarityJooqRepository similarity;
 
     @Mock
+    NamespaceSimilarityJooqRepository namespaceSimilarity;
+
+    @Mock
     NameSimilarityAllowRepository allows;
+
+    @Mock
+    NameSimilarityCheckConfig config;
 
     @Mock
     NameSimilarityCheckScanner check;
@@ -80,7 +88,15 @@ class NameSquattingServiceAllowTest {
 
     @BeforeEach
     void setUp() {
-        service = new NameSquattingService(similarity, allows, check, repositories, logs, entityManager);
+        service = new NameSquattingService(
+                similarity,
+                namespaceSimilarity,
+                allows,
+                check,
+                config,
+                repositories,
+                logs,
+                entityManager);
         extension(1, "lookalike-ns", "snippets");
         extension(2, "original-ns", "snippets");
         when(similarity.findNames(anyCollection())).thenReturn(

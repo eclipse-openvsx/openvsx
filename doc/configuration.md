@@ -882,7 +882,7 @@ Whether to generate a signature archive (sigzip) for published extensions. By de
 
 The `NAME_SIMILARITY` scanner flags a version whose extension name or display name matches or resembles another namespace's active extension, for an admin to review on the name squatting dashboard. It runs as a scanner job after publication, so its lookups never hold up the publish request, and like every scanner it runs only while `ovsx.scanning.enabled` is `true`. By default it only flags: its threats are not enforced, and a failed scan does not hold up activation.
 
-It supersedes the Levenshtein-based similarity publish check (`ovsx.scanning.similarity.*`, check type `NAME_SQUATTING`), which is deprecated and will be removed in a future release; see [Similarity (Deprecated)](#similarity-deprecated). Despite the similar prefixes, the two are configured independently.
+It supersedes the Levenshtein-based similarity publish check (`ovsx.scanning.similarity.*`, check type `NAME_SQUATTING`), which is deprecated and will be removed in a future release; see [Similarity (Deprecated)](#similarity-deprecated). Despite the similar prefixes, the two are configured independently. The dashboard's namespaces view, which lists pairs of namespaces with similar names, uses the popularity properties below.
 
 | Property      | `ovsx.scanning.name-similarity.enabled`
 |---------------|----------------------------------------
@@ -947,6 +947,22 @@ Most matches looked up per field and name, which bounds the work a very generic 
 | Compatibility | Since 1.5.0
 
 How long one lookup may run before the database cancels it, for the scanner and the dashboard alike. A cancelled lookup fails the scan, which holds up activation only when `required` is set; a cancelled dashboard lookup answers 503 and suggests raising this value. A dashboard page stops looking up new candidates once half this time has passed and stops regrouping the look-alikes it found once all of it has passed; lookups already running can still finish, so a page can take somewhat longer than this. The next page continues where it stopped. Must be positive.
+
+| Property      | `ovsx.scanning.name-similarity.popular-namespace-downloads`
+|---------------|------------------------------------------------------------
+| Type          | integer
+| Default       | `10000`
+| Compatibility | Since 1.5.0
+
+Downloads of its active extensions from which the more downloaded namespace of a pair counts as a popular target. The dashboard's namespaces view shows only pairs with a popular target by default, and admins can switch to all pairs. Must not be negative.
+
+| Property      | `ovsx.scanning.name-similarity.popular-namespace-ratio`
+|---------------|--------------------------------------------------------
+| Type          | number
+| Default       | `10`
+| Compatibility | Since 1.5.0
+
+How many times the other namespace's downloads a popular target also needs, which keeps out pairs of two established namespaces that are rarely one squatting on the other. Must be at least 1.
 
 ## Similarity (Deprecated)
 
@@ -1490,7 +1506,6 @@ The number of token expiry notification emails to be sent out during one executi
 | Compatibility | Since 0.33.0
 
 Whether an email shall be sent to the user if a token has expired.
-
 
 | Property      | `ovsx.access-token.expiration-schedule`
 |---------------|-------------------------

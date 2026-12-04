@@ -362,7 +362,7 @@ class NameSimilarityJooqRepositoryTest extends AbstractPostgresContainerTest {
         allow.setOtherExtensionId(other.getId());
         allow.setField(NameSimilarityField.DISPLAY_NAME);
         allow.setSimilarity(1f);
-        allow.setExtensionValue("value");
+        allow.setLookalikeValue("value");
         allow.setOtherValue("value");
         allow.setDecidedAt(PUBLISHED);
         return allow;

@@ -533,7 +533,7 @@ public class NameSimilarityJooqRepository {
                 .set(table.OTHER_EXTENSION_ID, allow.getOtherExtensionId())
                 .set(table.FIELD, allow.getField().name())
                 .set(table.SIMILARITY, allow.getSimilarity())
-                .set(table.EXTENSION_VALUE, allow.getExtensionValue())
+                .set(table.LOOKALIKE_VALUE, allow.getLookalikeValue())
                 .set(table.OTHER_VALUE, allow.getOtherValue())
                 .set(table.REASON, allow.getReason())
                 .set(table.DECIDED_BY_ID, allow.getDecidedById())
@@ -546,7 +546,7 @@ public class NameSimilarityJooqRepository {
      * Set the statement timeout, and the similarity threshold unless {@code null}, until the transaction
      * ends, in one round trip. The settings are not put back, so the caller must not share the transaction.
      */
-    private static void setLocal(DSLContext tx, Duration statementTimeout, @Nullable String similarityThreshold) {
+    static void setLocal(DSLContext tx, Duration statementTimeout, @Nullable String similarityThreshold) {
         var settings = new ArrayList<Field<?>>();
         settings.add(setConfig("statement_timeout", statementTimeout.toMillis() + "ms"));
         if (similarityThreshold != null) {
@@ -559,7 +559,7 @@ public class NameSimilarityJooqRepository {
         return DSL.function("set_config", String.class, DSL.inline(setting), DSL.val(value), DSL.inline(true));
     }
 
-    private static void requireTimeout(Duration timeout) {
+    static void requireTimeout(Duration timeout) {
         if (timeout.isNegative() || timeout.isZero()) {
             throw new IllegalArgumentException("statement timeout must be positive: " + timeout);
         }
@@ -588,11 +588,11 @@ public class NameSimilarityJooqRepository {
         return literal.append('\'').toString();
     }
 
-    private static Field<Float> similarity(Field<String> first, Field<String> second) {
+    static Field<Float> similarity(Field<String> first, Field<String> second) {
         return DSL.function("similarity", Float.class, first, second);
     }
 
-    private static Condition trigramMatch(Field<String> indexed, Field<String> probed) {
+    static Condition trigramMatch(Field<String> indexed, Field<String> probed) {
         return DSL.condition("{0} % {1}", indexed, probed);
     }
 

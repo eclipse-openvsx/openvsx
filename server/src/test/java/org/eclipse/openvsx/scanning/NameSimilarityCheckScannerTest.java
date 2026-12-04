@@ -172,7 +172,7 @@ class NameSimilarityCheckScannerTest {
     void excludesExtensionsAllowedAlongsideTheScannedOne() throws ScannerException {
         version("pyext-labs", "python", "Pythom");
         var allow = new NameSimilarityAllow();
-        allow.setExtensionId(1);
+        allow.setExtensionId(1L);
         allow.setOtherExtensionId(EXTENSION_ID);
         when(allows.findInvolving(List.of(EXTENSION_ID))).thenReturn(List.of(allow));
         when(similarity.findSimilar(any())).thenReturn(List.of());

@@ -56,7 +56,8 @@ import org.eclipse.openvsx.FlywayConfig;
         ExtensionVersionJooqRepository.class,
         ExtensionJooqRepository.class,
         UserDataJooqRepository.class,
-        NameSimilarityJooqRepository.class
+        NameSimilarityJooqRepository.class,
+        NamespaceSimilarityJooqRepository.class
     }
 )
 public class JooqOnlyTestConfig {
