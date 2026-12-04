@@ -247,6 +247,44 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
         assertEquals(ScannerJob.JobStatus.FAILED, seen);
     }
 
+    @Test
+    void watchdog_doesNotFailAJobWhoseTimeoutBaselineMovedMeanwhile() {
+        var read = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        // Submitted and polled again since the read: same status, later submission time
+        jdbc.update("UPDATE scan_job SET updated_at = ? WHERE id = ?", NOW.plusMinutes(30), read.getId());
+
+        assertEquals(0, timeOut(read));
+        assertEquals("PROCESSING", statusOf(read));
+    }
+
+    @Test
+    void watchdog_doesNotFailARetriedAndReclaimedJob() {
+        var read = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        // Failed, retried and claimed again since the read: same status and claim time, new attempt
+        jdbc.update("UPDATE scan_job SET created_at = ? WHERE id = ?", NOW.plusMinutes(30), read.getId());
+
+        assertEquals(0, timeOut(read));
+        assertEquals("PROCESSING", statusOf(read));
+    }
+
+    @Test
+    void watchdog_failsAJobThatIsStillAsItWasRead() {
+        var read = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+
+        assertEquals(1, timeOut(read));
+        assertEquals("FAILED", statusOf(read));
+    }
+
+    private int timeOut(ScannerJob job) {
+        return jobs.markTimedOut(
+                job.getId(),
+                List.of(job.getStatus()),
+                job.getCreatedAt(),
+                job.getUpdatedAt(),
+                "Timeout",
+                NOW);
+    }
+
     // ---- polling, recovery and admin retry ----
 
     @Test
@@ -331,6 +369,22 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
         assertEquals(0, jobs.requeueProcessing(job.getId(), NOW));
         assertEquals(0, jobs.markRemoved(job.getId(), List.of(ScannerJob.JobStatus.PROCESSING), "removed", NOW));
         assertEquals("COMPLETE", statusOf(job));
+    }
+
+    @Test
+    void lateWritesOfAnInvocation_doNotTouchTheAttemptStartupRecoveryRequeued() {
+        var original = persistSyncJob(ScannerJob.JobStatus.PROCESSING);
+        // Real clock, so the new attempt's createdAt goes through the database's rounding
+        assertEquals(1, jobs.requeueProcessing(original.getId(), TimeUtil.getCurrentUTC()));
+        assertEquals(1, jobs.claimForProcessing(original.getId(), NOW));
+        var requeued = jobs.findById(original.getId()).orElseThrow();
+
+        assertNull(persistence.completeScannerJob(original, null, threatIn("extension/main.js"), true, NOW));
+        assertEquals(0, jobs.markFailedBeforeSubmission(original.getId(), original.getCreatedAt(), "timeout", NOW));
+        assertEquals("PROCESSING", statusOf(original));
+
+        assertNotNull(persistence.completeScannerJob(requeued, null, Scanner.Result.clean(), true, NOW));
+        assertEquals("COMPLETE", statusOf(original));
     }
 
     @Test

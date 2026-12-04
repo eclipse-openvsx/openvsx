@@ -236,6 +236,7 @@ class ExtensionScanJobRecoveryServiceTest extends AbstractPostgresContainerTest 
         job.setScanId("scan");
         job.setScannerType("clamav");
         job.setStatus(ScannerJob.JobStatus.PROCESSING);
+        job.setCreatedAt(TimeUtil.getCurrentUTC().minusHours(3));
         job.setUpdatedAt(TimeUtil.getCurrentUTC().minusHours(2));
         var scanner = Mockito.mock(Scanner.class);
         when(scanner.getTimeoutMinutes()).thenReturn(30);
@@ -245,9 +246,16 @@ class ExtensionScanJobRecoveryServiceTest extends AbstractPostgresContainerTest 
     }
 
     @Test
-    void timeoutWatchdog_failsAJobOnlyFromTheStatusItRead() throws Exception {
-        timedOutJob();
-        when(scanJobRepository.markFailed(eq(1L), eq(List.of(ScannerJob.JobStatus.PROCESSING)), anyString(), any()))
+    void timeoutWatchdog_failsAJobOnlyFromTheStatusAndTimestampsItRead() throws Exception {
+        var job = timedOutJob();
+        when(
+                scanJobRepository.markTimedOut(
+                        eq(1L),
+                        eq(List.of(ScannerJob.JobStatus.PROCESSING)),
+                        eq(job.getCreatedAt()),
+                        eq(job.getUpdatedAt()),
+                        anyString(),
+                        any()))
                 .thenReturn(1);
 
         newService(dsl).run(null);
@@ -259,7 +267,7 @@ class ExtensionScanJobRecoveryServiceTest extends AbstractPostgresContainerTest 
     @Test
     void timeoutWatchdog_leavesAJobThatMovedOnMeanwhile() throws Exception {
         timedOutJob();
-        when(scanJobRepository.markFailed(eq(1L), any(), anyString(), any())).thenReturn(0);
+        when(scanJobRepository.markTimedOut(eq(1L), any(), any(), any(), anyString(), any())).thenReturn(0);
 
         newService(dsl).run(null);
 
@@ -293,20 +301,22 @@ class ExtensionScanJobRecoveryServiceTest extends AbstractPostgresContainerTest 
 
         verifyNoInteractions(jobScheduler);
         verify(scanJobRepository, never()).markRecoveryInProgress(anyLong(), any());
-        verify(scanJobRepository, never()).markFailed(eq(job.getId()), any(), anyString(), any());
+        verify(scanJobRepository, never()).markTimedOut(eq(job.getId()), any(), any(), any(), anyString(), any());
     }
 
     @Test
     void reenqueuedQueuedJob_thatNeverStarted_failsAfterTheHourLimit() throws Exception {
         var job = flaggedQueuedJob(61);
-        when(scanJobRepository.markFailed(eq(2L), any(), anyString(), any())).thenReturn(1);
+        when(scanJobRepository.markTimedOut(eq(2L), any(), any(), any(), anyString(), any())).thenReturn(1);
 
         newService(dsl).run(null);
 
         verify(scanJobRepository)
-                .markFailed(
+                .markTimedOut(
                         eq(2L),
                         eq(List.of(ScannerJob.JobStatus.QUEUED)),
+                        eq(job.getCreatedAt()),
+                        any(),
                         eq("Stuck in QUEUED for over 1 hour"),
                         any());
         verify(completionService).checkCompletionSafely(job.getScanId());
