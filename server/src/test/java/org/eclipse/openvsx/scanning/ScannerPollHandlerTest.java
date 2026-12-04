@@ -71,12 +71,12 @@ class ScannerPollHandlerTest {
     void completedResult_isStoredTogetherWithTheStatus() throws Exception {
         var result = Scanner.Result.clean();
         completeWith(result);
-        when(persistence.completeScannerJob(any(), any(), anyBoolean(), any())).thenReturn(
+        when(persistence.completeScannerJob(any(), any(), any(), anyBoolean(), any())).thenReturn(
                 new ExtensionScanPersistenceService.CompletedScanResult(ScanCheckResult.CheckResult.PASSED, 0, "ok"));
 
         poll();
 
-        verify(persistence).completeScannerJob(eq(job), eq(result), anyBoolean(), any());
+        verify(persistence).completeScannerJob(eq(job), eq("ext"), eq(result), anyBoolean(), any());
         verify(repo, never()).save(any());
         verify(completion).checkCompletionSafely("scan");
     }
@@ -84,7 +84,7 @@ class ScannerPollHandlerTest {
     @Test
     void failureWhileStoringResults_leavesJobNonTerminal_andRetryPollsAgain() throws Exception {
         completeWith(Scanner.Result.clean());
-        when(persistence.completeScannerJob(any(), any(), anyBoolean(), any()))
+        when(persistence.completeScannerJob(any(), any(), any(), anyBoolean(), any()))
                 .thenThrow(new RuntimeException("simulated failure while saving threats"));
 
         assertThrows(RuntimeException.class, this::poll);
@@ -98,7 +98,7 @@ class ScannerPollHandlerTest {
     @Test
     void jobTerminalMeanwhile_discardsResults() throws Exception {
         completeWith(Scanner.Result.clean());
-        when(persistence.completeScannerJob(any(), any(), anyBoolean(), any())).thenReturn(null);
+        when(persistence.completeScannerJob(any(), any(), any(), anyBoolean(), any())).thenReturn(null);
 
         poll();
 

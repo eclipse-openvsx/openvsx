@@ -439,16 +439,19 @@ public class ExtensionScanPersistenceService {
      * Mark a job COMPLETE and process its result in one transaction, so a failure while storing the
      * threats or the check result also leaves the job non-terminal and the result can be fetched again.
      *
-     * @return the processed result, or {@code null} if the job already reached a terminal status
+     * @param externalJobId the submission the result belongs to, as captured before fetching it
+     * @return the processed result, or {@code null} if the job already reached a terminal status or no longer
+     *         belongs to that submission
      */
     @Transactional(TxType.REQUIRES_NEW)
     public @Nullable CompletedScanResult completeScannerJob(
             @NonNull ScannerJob job,
+            @NonNull String externalJobId,
             Scanner.@NonNull Result result,
             boolean scannerEnforced,
             @NonNull LocalDateTime startedAt
     ) {
-        if (scannerJobRepository.markComplete(job.getId(), TimeUtil.getCurrentUTC()) == 0) {
+        if (scannerJobRepository.markComplete(job.getId(), externalJobId, TimeUtil.getCurrentUTC()) == 0) {
             return null;
         }
         return processCompletedScan(job, result, scannerEnforced, startedAt);
@@ -601,7 +604,11 @@ public class ExtensionScanPersistenceService {
                 logger.debug("Looked up hash for file {}: {}", fileName, fileHash);
             }
         }
-        scanThreat.setFileHash(StringUtils.truncate(fileHash, MAX_FILE_HASH));
+        // An overlong value is no real hash; truncating it would break allowlist matching
+        if (fileHash != null && fileHash.length() > MAX_FILE_HASH) {
+            fileHash = null;
+        }
+        scanThreat.setFileHash(fileHash);
 
         if (fileName != null && fileName.contains(".")) {
             int lastDot = fileName.lastIndexOf('.');

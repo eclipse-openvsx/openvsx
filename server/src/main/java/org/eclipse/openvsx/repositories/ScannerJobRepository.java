@@ -96,16 +96,22 @@ public interface ScannerJobRepository extends Repository<ScannerJob, Long> {
     int claimForProcessing(@Param("id") long id, @Param("now") LocalDateTime now);
 
     /**
-     * Atomically mark a job COMPLETE unless it already reached a terminal status.
-     * Returns 1 if marked, 0 if the job is gone or already terminal (e.g. failed by the timeout watchdog).
+     * Atomically mark a job COMPLETE while it is not terminal and still belongs to the given submission.
+     * Returns 1 if marked, 0 if the job is gone, already terminal (e.g. failed by the timeout watchdog),
+     * or was reset or resubmitted since that submission.
      */
     @Modifying
     @Transactional
     @Query(
         "UPDATE ScannerJob j SET j.status = 'COMPLETE', j.errorMessage = null, j.pollLeaseUntil = null, "
-                + "j.updatedAt = :now WHERE j.id = :id AND j.status IN ('QUEUED', 'PROCESSING', 'SUBMITTED')"
+                + "j.updatedAt = :now WHERE j.id = :id AND j.externalJobId = :externalJobId "
+                + "AND j.status IN ('QUEUED', 'PROCESSING', 'SUBMITTED')"
     )
-    int markComplete(@Param("id") long id, @Param("now") LocalDateTime now);
+    int markComplete(
+            @Param("id") long id,
+            @Param("externalJobId") String externalJobId,
+            @Param("now") LocalDateTime now
+    );
 
     /**
      * Find QUEUED jobs for a scanner type, ordered oldest first.

@@ -105,7 +105,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
             if (status == Scanner.PollStatus.COMPLETED) {
                 // Fetch results (another HTTP call)
                 Scanner.Result result = pollContext.scanner().fetchResults(pollContext.submission());
-                saveCompletedResults(scanJobId, pollContext.scanner(), result);
+                saveCompletedResults(scanJobId, pollContext.scanner(), pollContext.submission(), result);
             } else {
                 handlePollResult(scanJobId, pollContext.scanner(), pollContext.submission(), status);
             }
@@ -211,7 +211,12 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
      * Save results for a completed scan.
      * Note: completeScannerJob() has REQUIRES_NEW so the status and threats save in their own tx.
      */
-    private void saveCompletedResults(long scanJobId, Scanner scanner, Scanner.Result result) {
+    private void saveCompletedResults(
+            long scanJobId,
+            Scanner scanner,
+            Scanner.Submission submission,
+            Scanner.Result result
+    ) {
         ScannerJob job = scanJobRepository.findById(scanJobId).orElse(null);
         if (job == null || job.getStatus().isTerminal()) {
             return; // Job gone or already completed
@@ -227,11 +232,12 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
         // Status, threats and check result commit together, so no completion check sees COMPLETE without them
         var processed = persistenceService.completeScannerJob(
                 job,
+                submission.externalJobId(),
                 result,
                 scanner.enforcesThreats(),
                 startedAt);
         if (processed == null) {
-            logger.debug("Scan job {} reached a terminal status meanwhile, discarding results", job.getId());
+            logger.debug("Scan job {} finished or was resubmitted meanwhile, discarding results", job.getId());
             return;
         }
 

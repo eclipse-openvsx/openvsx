@@ -39,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 1, 1, 10, 0);
+    private static final String EXTERNAL_ID = "ext-1";
 
     @Autowired
     ExtensionScanPersistenceService persistence;
@@ -75,7 +76,7 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
     void completesTheJob_andStoresItsThreats() {
         var job = persistJob(ScannerJob.JobStatus.PROCESSING);
 
-        var processed = persistence.completeScannerJob(job, threatIn("extension/main.js"), true, NOW);
+        var processed = persistence.completeScannerJob(job, EXTERNAL_ID, threatIn("extension/main.js"), true, NOW);
 
         assertNotNull(processed);
         assertEquals("COMPLETE", statusOf(job));
@@ -89,7 +90,7 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
         var result = Scanner.Result.withThreats(
                 List.of(new Scanner.Threat(null, "flagged", "HIGH", "extension/main.js")));
 
-        assertThrows(RuntimeException.class, () -> persistence.completeScannerJob(job, result, true, NOW));
+        assertThrows(RuntimeException.class, () -> persistence.completeScannerJob(job, EXTERNAL_ID, result, true, NOW));
 
         assertEquals("PROCESSING", statusOf(job));
         assertEquals(0, threatCount(job));
@@ -106,7 +107,7 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
                 "h".repeat(200));
         var result = Scanner.Result.withThreats(List.of(threat), "m".repeat(600));
 
-        var processed = persistence.completeScannerJob(job, result, true, NOW);
+        var processed = persistence.completeScannerJob(job, EXTERNAL_ID, result, true, NOW);
 
         assertNotNull(processed);
         assertEquals("COMPLETE", statusOf(job));
@@ -117,10 +118,21 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
     void terminalJob_isNotCompleted_andStoresNothing() {
         var job = persistJob(ScannerJob.JobStatus.FAILED);
 
-        var processed = persistence.completeScannerJob(job, threatIn("extension/main.js"), true, NOW);
+        var processed = persistence.completeScannerJob(job, EXTERNAL_ID, threatIn("extension/main.js"), true, NOW);
 
         assertNull(processed);
         assertEquals("FAILED", statusOf(job));
+        assertEquals(0, threatCount(job));
+    }
+
+    @Test
+    void resultOfAnEarlierSubmission_doesNotCompleteTheJob() {
+        var job = persistJob(ScannerJob.JobStatus.PROCESSING);
+
+        var processed = persistence.completeScannerJob(job, "ext-0", threatIn("extension/main.js"), true, NOW);
+
+        assertNull(processed);
+        assertEquals("PROCESSING", statusOf(job));
         assertEquals(0, threatCount(job));
     }
 
@@ -147,6 +159,7 @@ class ScannerJobCompletionDbTest extends AbstractPostgresContainerTest {
             job.setScannerType("argus");
             job.setExtensionVersionId(1);
             job.setStatus(status);
+            job.setExternalJobId(EXTERNAL_ID);
             job.setCreatedAt(NOW);
             job.setUpdatedAt(NOW);
             em.persist(job);

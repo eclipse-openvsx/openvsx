@@ -34,7 +34,9 @@ import org.eclipse.openvsx.repositories.ScanCheckResultRepository;
 import org.eclipse.openvsx.repositories.ScannerJobRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -128,6 +130,20 @@ class ExtensionScanPersistenceServiceTest {
         var outcome = svc.processCompletedScan(job, result, true, LocalDateTime.now());
 
         assertThat(outcome.checkResult()).isEqualTo(ScanCheckResult.CheckResult.QUARANTINE);
+    }
+
+    @Test
+    void processCompletedScan_dropsOverlongHash_insteadOfTruncatingIt() {
+        var scan = new ExtensionScan();
+        scan.setId(5L);
+        when(repositories.findExtensionScan(5L)).thenReturn(scan);
+        var job = jobFor(scan);
+        var threat = new Scanner.Threat("rule", "desc", "HIGH", "extension/main.js", "h".repeat(200));
+
+        svc.processCompletedScan(job, Scanner.Result.withThreats(List.of(threat)), true, LocalDateTime.now());
+
+        verify(repositories).saveExtensionThreat(argThat(t -> t.getFileHash() == null));
+        verifyNoInteractions(fileDecisionRepository);
     }
 
     @Test
