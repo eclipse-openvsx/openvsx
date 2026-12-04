@@ -47,12 +47,14 @@ public class NamespaceOwnershipCheckScanner implements Scanner {
     public static final String TYPE = "NAMESPACE_OWNERSHIP_CHECK";
 
     /**
-     * The VS Code Gallery API has no dedicated "publisher exists" filter, so an existence check has to
-     * search by namespace name as free text and inspect the results for an exact publisher match. A
-     * generous page size keeps that match from being missed when the namespace name also turns up
-     * loosely-related, more "relevant" extensions from other publishers.
+     * The Gallery API's {@code PublisherName} filter type: matches the publisher name exactly,
+     * case-insensitively. Not served by Open VSX's own {@code extensionquery}, hence not in
+     * {@link ExtensionQueryParam.Criterion}.
      */
-    private static final int NAMESPACE_SEARCH_PAGE_SIZE = 100;
+    static final int FILTER_PUBLISHER_NAME = 18;
+
+    /** Any extension of the publisher proves that it exists. */
+    private static final int NAMESPACE_QUERY_PAGE_SIZE = 1;
 
     private final NamespaceOwnershipCheckConfig config;
     private final RestTemplate restTemplate;
@@ -154,13 +156,13 @@ public class NamespaceOwnershipCheckScanner implements Scanner {
      * gallery, regardless of which extension(s) that publisher offers there - the goal is to catch
      * namespace-squatting, not to match a specific extension identifier.
      * <p>
-     * The VS Code Gallery API has no filter for "publisher exists", so this searches by the namespace
-     * name as free text and then checks the results for an extension whose publisher name matches
-     * {@code namespaceName} exactly (case-insensitively, as VS Code Marketplace publisher ids are
-     * themselves case-insensitive) - a hit that merely mentions the name elsewhere doesn't count.
+     * Queries the extensions of the publisher named {@code namespaceName} (case-insensitively, as VS
+     * Code Marketplace publisher ids are themselves case-insensitive). A free-text search would not do:
+     * it ranks the publisher among loosely related extensions, where it can drop out of the page.
      * <p>
      * Returns {@code true} or {@code false} only if the check was performed and the result was clear
-     * about it. In any other case this method throws.
+     * about it. In any other case this method throws, including when the results come from other
+     * publishers only, which means the gallery ignored the publisher filter.
      */
     private boolean namespaceExistsInReferencedGallery(String namespaceName) throws RestClientException {
         var requestUrl = UrlUtil.createApiUrl(config.getGalleryUrl(), "extensionquery");
@@ -171,11 +173,9 @@ public class NamespaceOwnershipCheckScanner implements Scanner {
                                         new ExtensionQueryParam.Criterion(
                                                 ExtensionQueryParam.Criterion.FILTER_TARGET,
                                                 "Microsoft.VisualStudio.Code"),
-                                        new ExtensionQueryParam.Criterion(
-                                                ExtensionQueryParam.Criterion.FILTER_SEARCH_TEXT,
-                                                namespaceName)),
+                                        new ExtensionQueryParam.Criterion(FILTER_PUBLISHER_NAME, namespaceName)),
                                 1,
-                                NAMESPACE_SEARCH_PAGE_SIZE,
+                                NAMESPACE_QUERY_PAGE_SIZE,
                                 0,
                                 0)),
                 0);
@@ -189,14 +189,18 @@ public class NamespaceOwnershipCheckScanner implements Scanner {
         }
 
         var extensions = result.results().getFirst().extensions();
-        if (extensions == null) {
+        if (extensions == null || extensions.isEmpty()) {
             return false;
         }
 
-        return extensions.stream()
+        var matches = extensions.stream()
                 .map(ExtensionQueryResult.Extension::publisher)
                 .filter(Objects::nonNull)
                 .map(ExtensionQueryResult.Publisher::publisherName)
                 .anyMatch(namespaceName::equalsIgnoreCase);
+        if (!matches) {
+            throw new RestClientException("The referenced gallery ignored the publisher name filter");
+        }
+        return true;
     }
 }
