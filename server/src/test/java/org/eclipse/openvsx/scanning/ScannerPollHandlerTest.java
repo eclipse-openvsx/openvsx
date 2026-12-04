@@ -168,10 +168,11 @@ class ScannerPollHandlerTest {
     void secondConsecutiveErrorStatus_failsTheJob() throws Exception {
         job.setErrorMessage(ScannerPollHandler.UNCONFIRMED_FAILURE);
         when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.FAILED);
+        when(persistence.failSubmittedScannerJob(any(), any(), any(), any())).thenReturn(true);
 
         poll();
 
-        verify(repo).markSubmissionFailed(eq(1L), eq("ext"), anyString(), any());
+        verify(persistence).failSubmittedScannerJob(eq(job), eq("ext"), startsWith("External scan failed"), any());
         verify(completion).checkCompletionSafely("scan");
     }
 
@@ -179,11 +180,10 @@ class ScannerPollHandlerTest {
     void failureOfAJobThatMovedOnMeanwhile_recordsNothing() throws Exception {
         job.setErrorMessage(ScannerPollHandler.UNCONFIRMED_FAILURE);
         when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.FAILED);
-        when(repo.markSubmissionFailed(anyLong(), any(), any(), any())).thenReturn(0);
+        when(persistence.failSubmittedScannerJob(any(), any(), any(), any())).thenReturn(false);
 
         poll();
 
-        verify(persistence, never()).recordScannerJobResult(any(), any(), any(), any(), any(), anyInt(), any(), any());
         verify(completion, never()).checkCompletionSafely(anyString());
     }
 

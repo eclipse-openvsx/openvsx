@@ -450,6 +450,39 @@ public class ExtensionScanPersistenceService {
      * @return the processed result, or {@code null} if the job already reached a terminal status or no longer
      *         belongs to that submission
      */
+    /**
+     * Fail a polled job reported failed by its scanner and record the ERROR result in one transaction, so an admin
+     * retry cannot reset the job in between and receive the old attempt's result.
+     *
+     * @return false, recording nothing, if the job already finished or no longer belongs to that submission
+     */
+    @Transactional(TxType.REQUIRES_NEW)
+    public boolean failSubmittedScannerJob(
+            @NonNull ScannerJob job,
+            @NonNull String externalJobId,
+            @NonNull String errorMessage,
+            @NonNull LocalDateTime startedAt
+    ) {
+        var marked = scannerJobRepository.markSubmissionFailed(
+                job.getId(),
+                externalJobId,
+                errorMessage,
+                TimeUtil.getCurrentUTC());
+        if (marked == 0) {
+            return false;
+        }
+        recordScannerJobResult(
+                job.getScanId(),
+                job,
+                ScanCheckResult.CheckResult.ERROR,
+                startedAt,
+                null,
+                0,
+                errorMessage,
+                errorMessage);
+        return true;
+    }
+
     @Transactional(TxType.REQUIRES_NEW)
     public @Nullable CompletedScanResult completeScannerJob(
             @NonNull ScannerJob job,
