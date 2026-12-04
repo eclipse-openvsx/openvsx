@@ -235,6 +235,22 @@ class MaliciousZipCheckServiceTest {
         assertTrue(service.check(createContext(new TempFile(zipPath))).passed());
     }
 
+    // Editors refuse such an archive too; searching on for another end record would diverge from them.
+    @Test
+    void check_failsWhenArchiveCommentContainsEndRecordSignature() throws Exception {
+        Path zipPath = tempDir.resolve("archive-comment-signature.vsix");
+        try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(zipPath.toFile()))) {
+            zos.setComment("PK\u0005\u0006" + "x".repeat(32));
+            zos.putNextEntry(new ZipEntry("extension/package.json"));
+            zos.closeEntry();
+        }
+
+        var result = service.check(createContext(new TempFile(zipPath)));
+
+        assertFalse(result.passed());
+        assertEquals("AMBIGUOUS_CENTRAL_DIRECTORY", result.failures().getFirst().ruleName());
+    }
+
     @Test
     void check_failsWhenEntryCountIsTooLow() throws Exception {
         var zip = zipBytes("extension/package.json", "extension/extra.txt");
