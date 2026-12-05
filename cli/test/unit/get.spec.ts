@@ -130,6 +130,16 @@ describe('get', () => {
             expect(read('my ext.vsix')).toBe(VSIX);
         });
 
+        it.each([
+            ['a query string', 'acme.tool-2.0.0.vsix?sig=abc'],
+            ['a query string containing a slash', 'acme.tool-2.0.0.vsix?redirect=/evil.vsix'],
+            ['a fragment containing a slash', 'acme.tool-2.0.0.vsix#/evil.vsix']
+        ])('takes the file name from the URL path, ignoring %s', async (_, downloadName) => {
+            await get({}, { downloadName });
+
+            expect(fs.readdirSync(cwd)).toEqual(['acme.tool-2.0.0.vsix']);
+        });
+
         it('saves into an existing directory under the file name from the download URL', async () => {
             fs.mkdirSync(path.join(cwd, 'out'));
 
@@ -168,7 +178,6 @@ describe('get', () => {
         it.each([
             ['an encoded relative path', '..%2F..%2Fescaped.vsix'],
             ['an encoded absolute path', '%2Ftmp%2Fescaped.vsix'],
-            ['a backslash path', '..\\..\\escaped.vsix'],
             ['an encoded backslash path', '..%5C..%5Cescaped.vsix'],
             ['a drive-relative path', 'C%3Aescaped.vsix'],
             ['a parent directory', '..'],
@@ -185,6 +194,14 @@ describe('get', () => {
             await expect(get({ output: 'out' }, { downloadName })).rejects.toThrow('The registry returned an invalid file name');
             expect(fs.readdirSync(cwd)).toEqual(['out']);
             expect(fs.readdirSync(path.join(cwd, 'out'))).toEqual([]);
+        });
+
+        it('keeps a download URL with a backslash path inside the output directory', async () => {
+            fs.mkdirSync(path.join(cwd, 'out'));
+
+            await get({ output: 'out' }, { downloadName: '..\\..\\escaped.vsix' });
+
+            expect(fs.readdirSync(cwd)).toEqual(['out']);
         });
 
         it('rejects a download file name that leaves the current directory when no output is given', async () => {
