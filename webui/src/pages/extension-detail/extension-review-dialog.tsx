@@ -37,6 +37,10 @@ export const ExtensionReviewDialog: FunctionComponent<ExtensionReviewDialogProps
 
     const handleOpenButton = () => {
         if (context.user) {
+            // The dialog remounts its fields empty and at one star, so the state must match them.
+            setRating(1);
+            setComment('');
+            setCommentError(undefined);
             setOpen(true);
         }
     };
@@ -44,15 +48,7 @@ export const ExtensionReviewDialog: FunctionComponent<ExtensionReviewDialogProps
     const handleCancel = () => setOpen(false);
 
     const handlePost = () =>
-        postReview(
-            { review: { rating, comment }, postUrl: props.reviewPostUrl },
-            {
-                onSuccess: () => {
-                    setOpen(false);
-                    setComment('');
-                }
-            }
-        );
+        postReview({ review: { rating, comment }, postUrl: props.reviewPostUrl }, { onSuccess: () => setOpen(false) });
 
     const handleCommentChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
         const comment = event.target.value;

@@ -165,6 +165,51 @@ describe('ExtensionDetailReviews', () => {
         expect(headerInvalidated()).toBe(true);
     });
 
+    it('posts no comment typed before a cancel, once the dialog reopens empty', async () => {
+        const user = userEvent.setup();
+        const { postReview } = renderReviews({ user: testUser });
+
+        await user.click(await screen.findByRole('button', { name: 'Write a Review' }));
+        await user.type(screen.getByLabelText('Your Review...'), 'draft');
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        await user.click(screen.getByRole('button', { name: 'Write a Review' }));
+        expect(screen.getByLabelText('Your Review...')).toHaveValue('');
+        await user.click(screen.getByRole('button', { name: 'Post Review' }));
+
+        await waitFor(() => expect(postReview).toHaveBeenCalledWith({ rating: 1, comment: '' }, '/review'));
+    });
+
+    it('posts no rating picked before a cancel, once the dialog reopens at one star', async () => {
+        const user = userEvent.setup();
+        const { postReview } = renderReviews({ user: testUser });
+
+        await user.click(await screen.findByRole('button', { name: 'Write a Review' }));
+        // the five star buttons come first in the dialog
+        await user.click(within(screen.getByRole('dialog')).getAllByRole('button')[3]);
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        await user.click(screen.getByRole('button', { name: 'Write a Review' }));
+        await user.click(screen.getByRole('button', { name: 'Post Review' }));
+
+        await waitFor(() => expect(postReview).toHaveBeenCalledWith({ rating: 1, comment: '' }, '/review'));
+    });
+
+    it('clears a too-long comment error after a cancel, once the dialog reopens empty', async () => {
+        const user = userEvent.setup();
+        renderReviews({ user: testUser });
+
+        await user.click(await screen.findByRole('button', { name: 'Write a Review' }));
+        await user.click(screen.getByLabelText('Your Review...'));
+        await user.paste('x'.repeat(2049));
+        expect(screen.getByText(/must not be longer than 2048 characters/)).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        await user.click(screen.getByRole('button', { name: 'Write a Review' }));
+
+        expect(screen.queryByText(/must not be longer than 2048 characters/)).not.toBeInTheDocument();
+    });
+
     it('keeps the review dialog open and reports the error when posting fails', async () => {
         const user = userEvent.setup();
         const failure = { error: 'You must not submit more than one review for an extension.' };
