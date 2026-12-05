@@ -137,7 +137,8 @@ async function download(registry: Registry, extension: Extension, output?: strin
 }
 
 function downloadFileName(downloadUrl: string): string {
-    const encoded = downloadUrl.substring(downloadUrl.lastIndexOf('/') + 1);
+    const pathname = new URL(downloadUrl).pathname;
+    const encoded = pathname.substring(pathname.lastIndexOf('/') + 1);
     let fileName: string;
     try {
         fileName = decodeURIComponent(encoded);
