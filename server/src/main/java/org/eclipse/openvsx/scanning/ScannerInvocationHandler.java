@@ -389,7 +389,7 @@ public class ScannerInvocationHandler implements JobRequestHandler<ScannerInvoca
      */
     private void scheduleFirstPoll(Long jobId, Instant pollTime, LocalDateTime lease) {
         try {
-            jobScheduler.schedule(pollTime, new ScannerPollRequest(jobId, lease));
+            jobScheduler.schedule(pollTime, ScannerPollRequest.of(jobId, lease));
             logger.debug("Scheduled first poll for job {} at {}", jobId, pollTime);
         } catch (Exception e) {
             // Release the lease, so startup recovery can start the chain

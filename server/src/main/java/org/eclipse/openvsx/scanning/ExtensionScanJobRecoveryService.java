@@ -745,7 +745,7 @@ public class ExtensionScanJobRecoveryService implements JobRequestHandler<Handle
         }
         afterCommit(() -> {
             try {
-                jobScheduler.schedule(pollTime, new ScannerPollRequest(job.getId(), lease));
+                jobScheduler.schedule(pollTime, ScannerPollRequest.of(job.getId(), lease));
                 logger.info("Started a new polling chain for job {} (scanner: {})", job.getId(), job.getScannerType());
             } catch (Exception e) {
                 logger.warn("Failed to schedule recovery poll for job {}: {}", job.getId(), e.getMessage());

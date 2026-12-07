@@ -48,10 +48,14 @@ public class ScannerPollRequest implements JobRequest {
 
     /**
      * Create a poll request for a specific scan job, carrying the poll lease its chain owns.
+     * A factory rather than a constructor: Jackson would bind a constructor's LocalDateTime parameter to the
+     * stored epoch millis by name and fail to deserialize the request.
      */
-    public ScannerPollRequest(long scanJobId, LocalDateTime leaseUntil) {
-        this.scanJobId = scanJobId;
-        this.leaseUntil = leaseUntil.toInstant(ZoneOffset.UTC).toEpochMilli();
+    public static ScannerPollRequest of(long scanJobId, LocalDateTime leaseUntil) {
+        var request = new ScannerPollRequest();
+        request.scanJobId = scanJobId;
+        request.leaseUntil = leaseUntil.toInstant(ZoneOffset.UTC).toEpochMilli();
+        return request;
     }
 
     /**

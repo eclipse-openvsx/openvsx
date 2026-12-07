@@ -70,7 +70,7 @@ class ScannerPollHandlerTest {
     }
 
     private void poll() throws Exception {
-        handler.run(new ScannerPollRequest(1L, OWN_LEASE));
+        handler.run(ScannerPollRequest.of(1L, OWN_LEASE));
     }
 
     private void completeWith(Scanner.Result result) throws Exception {
@@ -257,7 +257,7 @@ class ScannerPollHandlerTest {
         var own = TimeUtil.getCurrentUTC().plusMinutes(5).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         when(scanner.pollStatus(any())).thenReturn(Scanner.PollStatus.PROCESSING);
 
-        handler.run(new ScannerPollRequest(1L, own));
+        handler.run(ScannerPollRequest.of(1L, own));
 
         verify(repo).acquirePollLease(eq(1L), eq("ext"), eq(own), eq(own), any());
         verify(repo).updatePollState(eq(1L), eq("ext"), eq(1), isNull(), eq(own), any());
