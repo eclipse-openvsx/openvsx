@@ -15,6 +15,8 @@ This change log covers only the frontend library (webui) of Open VSX.
 - An extension URL with a target platform, `/extension/<namespace>/<name>/<platform>/...`, redirects to the same URL without the platform instead of showing "Extension Not Found" (#2433)
 - Scan admin allow/block and file-decision delete act only on checked rows still listed after a refresh, matching what the confirm dialog shows (#2451)
 - Scan admin allow/block and file-decision confirm dialogs show progress and can't be confirmed again or dismissed while their request is in flight, so a double click no longer sends the decision twice (#2460)
+- The review dialog reopens with no comment, one star and no length error after Cancel, so Post Review no longer sends a comment or rating that was cancelled (#2503)
+- The review dialog's star buttons have accessible names ("1 star" to "5 stars"), so screen readers announce which rating each one sets (#2503)
 
 ### Removed
 

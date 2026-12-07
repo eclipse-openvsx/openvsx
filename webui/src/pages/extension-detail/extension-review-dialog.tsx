@@ -37,6 +37,9 @@ export const ExtensionReviewDialog: FunctionComponent<ExtensionReviewDialogProps
 
     const handleOpenButton = () => {
         if (context.user) {
+            setRating(1);
+            setComment('');
+            setCommentError(undefined);
             setOpen(true);
         }
     };
@@ -44,15 +47,7 @@ export const ExtensionReviewDialog: FunctionComponent<ExtensionReviewDialogProps
     const handleCancel = () => setOpen(false);
 
     const handlePost = () =>
-        postReview(
-            { review: { rating, comment }, postUrl: props.reviewPostUrl },
-            {
-                onSuccess: () => {
-                    setOpen(false);
-                    setComment('');
-                }
-            }
-        );
+        postReview({ review: { rating, comment }, postUrl: props.reviewPostUrl }, { onSuccess: () => setOpen(false) });
 
     const handleCommentChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
         const comment = event.target.value;
@@ -93,9 +88,7 @@ export const ExtensionReviewDialog: FunctionComponent<ExtensionReviewDialogProps
                                 xl: 'none'
                             }
                         }}>
-                        <ExtensionRatingStarSetter
-                            handleRatingChange={(rating: number) => setRating(rating as StarRating)}
-                        />
+                        <ExtensionRatingStarSetter rating={rating} handleRatingChange={setRating} />
                     </Box>
                     <TextField
                         margin='dense'
@@ -106,6 +99,7 @@ export const ExtensionReviewDialog: FunctionComponent<ExtensionReviewDialogProps
                         rows={4}
                         error={Boolean(commentError)}
                         helperText={commentError}
+                        value={comment}
                         onChange={handleCommentChange}
                     />
                 </DialogContent>
