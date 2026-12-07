@@ -35,6 +35,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.MissingNode;
 import tools.jackson.dataformat.xml.XmlMapper;
+import tools.jackson.dataformat.xml.deser.FromXmlParser;
 
 import org.eclipse.openvsx.adapter.ExtensionQueryResult;
 import org.eclipse.openvsx.entities.ExtensionVersion;
@@ -155,7 +156,12 @@ public class ExtensionProcessor implements AutoCloseable {
             if (stream == null) {
                 throw new ErrorResultException(entryNotFoundMessage(entryName));
             }
-            return mapper.readTree(stream);
+            try (var parser = mapper.createParser(stream)) {
+                if (parser instanceof FromXmlParser xmlParser) {
+                    checkUtf8(xmlParser, entryName);
+                }
+                return mapper.readTree(parser);
+            }
         } catch (JacksonException exc) {
             // Jackson wraps a failed read, e.g. content past the declared size, as a parse error.
             var readFailure = ExceptionUtils.throwableOfType(exc, IOException.class);
@@ -165,6 +171,16 @@ public class ExtensionProcessor implements AutoCloseable {
             throw new ErrorResultException("Invalid " + format + " format in " + entryName + ": " + exc.getMessage());
         } catch (IOException exc) {
             throw ArchiveUtil.failedToRead(entryName, exc);
+        }
+    }
+
+    // vsce writes the manifest as UTF-8, and tools reading it may assume so.
+    private void checkUtf8(FromXmlParser parser, String entryName) {
+        var reader = parser.getStaxReader();
+        var declared = reader.getCharacterEncodingScheme();
+        if (!"UTF-8".equalsIgnoreCase(reader.getEncoding())
+                || (declared != null && !"UTF-8".equalsIgnoreCase(declared))) {
+            throw new ErrorResultException(entryName + " must be encoded as UTF-8.");
         }
     }
 
