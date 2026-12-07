@@ -24,6 +24,7 @@ This change log covers only the frontend library (webui) of Open VSX.
 
 - Bump react-router from 7.18.2 to 7.18.5 (#2479)
 - Bump dompurify from 3.4.17 to 3.5.0 (#2490)
+- Bump cross-spawn from 7.0.6 to 7.1.2 (#2507)
 
 ## [1.4.0] - 2026-11-09
 
