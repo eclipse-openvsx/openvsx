@@ -178,6 +178,7 @@ describe('get', () => {
         it.each([
             ['an encoded relative path', '..%2F..%2Fescaped.vsix'],
             ['an encoded absolute path', '%2Ftmp%2Fescaped.vsix'],
+            ['a backslash path', '..\\..\\escaped.vsix'],
             ['an encoded backslash path', '..%5C..%5Cescaped.vsix'],
             ['a drive-relative path', 'C%3Aescaped.vsix'],
             ['a parent directory', '..'],
@@ -194,14 +195,6 @@ describe('get', () => {
             await expect(get({ output: 'out' }, { downloadName })).rejects.toThrow('The registry returned an invalid file name');
             expect(fs.readdirSync(cwd)).toEqual(['out']);
             expect(fs.readdirSync(path.join(cwd, 'out'))).toEqual([]);
-        });
-
-        it('keeps a download URL with a backslash path inside the output directory', async () => {
-            fs.mkdirSync(path.join(cwd, 'out'));
-
-            await get({ output: 'out' }, { downloadName: '..\\..\\escaped.vsix' });
-
-            expect(fs.readdirSync(cwd)).toEqual(['out']);
         });
 
         it('rejects a download file name that leaves the current directory when no output is given', async () => {
