@@ -462,7 +462,7 @@ public class ScannerPollHandler implements JobRequestHandler<ScannerPollRequest>
      */
     private void scheduleNextPoll(Long jobId, Instant pollTime, LocalDateTime lease) {
         try {
-            jobScheduler.schedule(pollTime, new ScannerPollRequest(jobId, lease));
+            jobScheduler.schedule(pollTime, ScannerPollRequest.of(jobId, lease));
         } catch (Exception e) {
             // Release the lease, so startup recovery can start a new chain
             logger.warn("Failed to schedule next poll for job {}: {}", jobId, e.getMessage());
