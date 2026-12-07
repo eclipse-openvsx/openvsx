@@ -8,24 +8,17 @@
  * SPDX-License-Identifier: EPL-2.0
  ********************************************************************************/
 
-import { FunctionComponent, ReactNode, useState } from 'react';
+import { FunctionComponent, ReactNode } from 'react';
 import { Box, IconButton } from '@mui/material';
 import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
 import { StarRating } from '../../extension-registry-types';
 
 export const ExtensionRatingStarSetter: FunctionComponent<ExtensionRatingStarSetterProps> = props => {
-    const [rating, setRating] = useState<number>(1);
-
-    const handleStarClick = (rating: StarRating): void => {
-        setRating(rating);
-        props.handleRatingChange(rating);
-    };
-
     const renderStarButton = (number: StarRating): ReactNode => {
         return (
-            <IconButton key={'starbtn' + number} onClick={() => handleStarClick(number)}>
-                {number <= rating ? <StarIcon /> : <StarBorderIcon />}
+            <IconButton key={'starbtn' + number} onClick={() => props.handleRatingChange(number)}>
+                {number <= props.rating ? <StarIcon /> : <StarBorderIcon />}
             </IconButton>
         );
     };
@@ -42,5 +35,6 @@ export const ExtensionRatingStarSetter: FunctionComponent<ExtensionRatingStarSet
 };
 
 export interface ExtensionRatingStarSetterProps {
-    handleRatingChange: (rating: number) => void;
+    rating: StarRating;
+    handleRatingChange: (rating: StarRating) => void;
 }

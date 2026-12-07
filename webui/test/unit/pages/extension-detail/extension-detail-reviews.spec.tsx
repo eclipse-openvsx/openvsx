@@ -195,6 +195,23 @@ describe('ExtensionDetailReviews', () => {
         await waitFor(() => expect(postReview).toHaveBeenCalledWith({ rating: 1, comment: '' }, '/review'));
     });
 
+    it('shows the posted comment and rating when the dialog reopens before it finishes closing', async () => {
+        const user = userEvent.setup();
+        const { postReview } = renderReviews({ user: testUser });
+
+        await user.click(await screen.findByRole('button', { name: 'Write a Review' }));
+        await user.click(within(screen.getByRole('dialog')).getAllByRole('button')[3]);
+        await user.type(screen.getByLabelText('Your Review...'), 'draft');
+        // Escape returns focus to "Write a Review" while the dialog is still closing, so Enter reopens it.
+        await user.keyboard('{Escape}');
+        await user.keyboard('{Enter}');
+        expect(screen.getByLabelText('Your Review...')).toHaveValue('');
+        expect(within(screen.getByRole('dialog')).getAllByTestId('StarIcon')).toHaveLength(1);
+        await user.click(screen.getByRole('button', { name: 'Post Review' }));
+
+        await waitFor(() => expect(postReview).toHaveBeenCalledWith({ rating: 1, comment: '' }, '/review'));
+    });
+
     it('clears a too-long comment error after a cancel, once the dialog reopens empty', async () => {
         const user = userEvent.setup();
         renderReviews({ user: testUser });

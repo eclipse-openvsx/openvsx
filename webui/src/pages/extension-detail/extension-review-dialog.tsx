@@ -37,7 +37,6 @@ export const ExtensionReviewDialog: FunctionComponent<ExtensionReviewDialogProps
 
     const handleOpenButton = () => {
         if (context.user) {
-            // The dialog remounts its fields empty and at one star, so the state must match them.
             setRating(1);
             setComment('');
             setCommentError(undefined);
@@ -89,9 +88,7 @@ export const ExtensionReviewDialog: FunctionComponent<ExtensionReviewDialogProps
                                 xl: 'none'
                             }
                         }}>
-                        <ExtensionRatingStarSetter
-                            handleRatingChange={(rating: number) => setRating(rating as StarRating)}
-                        />
+                        <ExtensionRatingStarSetter rating={rating} handleRatingChange={setRating} />
                     </Box>
                     <TextField
                         margin='dense'
@@ -102,6 +99,7 @@ export const ExtensionReviewDialog: FunctionComponent<ExtensionReviewDialogProps
                         rows={4}
                         error={Boolean(commentError)}
                         helperText={commentError}
+                        value={comment}
                         onChange={handleCommentChange}
                     />
                 </DialogContent>
