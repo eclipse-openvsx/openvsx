@@ -15,7 +15,7 @@ This change log covers only the frontend library (webui) of Open VSX.
 - An extension URL with a target platform, `/extension/<namespace>/<name>/<platform>/...`, redirects to the same URL without the platform instead of showing "Extension Not Found" (#2433)
 - Scan admin allow/block and file-decision delete act only on checked rows still listed after a refresh, matching what the confirm dialog shows (#2451)
 - Scan admin allow/block and file-decision confirm dialogs show progress and can't be confirmed again or dismissed while their request is in flight, so a double click no longer sends the decision twice (#2460)
-- The Docker image serves the app for deep links such as `/extension/<namespace>/<name>` instead of a 404: `lib/default/server.js` now bundles the Express version from `yarn.lock` instead of the image installing Express 4 (#2508)
+- The Docker image no longer returns 404 when a page other than `/` is opened directly or reloaded, such as an extension page: it now runs the Express version from `yarn.lock` instead of installing Express 4, which the server's fallback route does not support (#2508)
 
 ### Removed
 
