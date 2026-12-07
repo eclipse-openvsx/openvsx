@@ -5,7 +5,7 @@
         "moduleResolution": "node",
         "lib": ["es6"],
         "skipLibCheck": true,
-        "outDir": "../lib/default"
+        "noEmit": true
     },
     "include": ["../src/default/server.ts"]
 }

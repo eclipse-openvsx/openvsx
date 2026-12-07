@@ -118,7 +118,7 @@
         "vscode-tests": "playwright test --config=./configs/playwright-vscode.config.ts",
         "lint": "eslint -c eslint.config.mjs src configs test '*'",
         "watch": "tsc -w -p ./tsconfig.json --preserveWatchOutput",
-        "build:server": "tsc -p ./configs/server.tsconfig.json --noEmit && vite build -c ./configs/server.vite.config.mts",
+        "build:server": "tsc -p ./configs/server.tsconfig.json && vite build -c ./configs/server.vite.config.mts",
         "build:default": "yarn build:server && vite build",
         "watch:default": "yarn build:server && vite build --watch",
         "start:default": "node lib/default/server",
