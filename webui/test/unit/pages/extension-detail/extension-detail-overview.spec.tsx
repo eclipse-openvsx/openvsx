@@ -11,11 +11,13 @@
  * SPDX-License-Identifier: EPL-2.0
  ********************************************************************************/
 
-import { describe, it, expect } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ExtensionDetailOverview } from '../../../../src/pages/extension-detail/extension-detail-overview';
 import { Extension } from '../../../../src/extension-registry-types';
+import { ExtensionRegistryService } from '../../../../src/extension-registry-service';
+import { MainContext } from '../../../../src/context';
 import { renderWithProviders } from '../../support/test-providers';
 
 const extension = (overrides: Partial<Extension> = {}): Extension =>
@@ -115,6 +117,44 @@ describe('ExtensionDetailOverview', () => {
         // Alphabetical, so the order does not read as a ranking.
         const names = items.map(item => item.textContent as string);
         expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
+    });
+
+    const renderWithReadme = (getExtensionReadme: () => Promise<string>, mainContext: Partial<MainContext> = {}) =>
+        renderWithProviders(
+            <ExtensionDetailOverview
+                extension={extension({
+                    downloadable: true,
+                    downloads: { universal: 'https://example.com/universal' },
+                    files: { readme: 'https://example.com/readme' }
+                })}
+                selectVersion={() => {}}
+            />,
+            {
+                mainContext: {
+                    service: { getExtensionReadme } as unknown as ExtensionRegistryService,
+                    ...mainContext
+                }
+            }
+        );
+
+    it('shows the download and install buttons when the README fails to load', async () => {
+        const handleError = vi.fn();
+        renderWithReadme(() => Promise.reject({ error: 'Internal Server Error', status: 500 }), { handleError });
+        await waitFor(() => expect(handleError).toHaveBeenCalled());
+        expect(screen.getByRole('button', { name: 'Install' })).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Download' })).toBeInTheDocument();
+    });
+
+    it('shows the download and install buttons while the README is loading', async () => {
+        renderWithReadme(() => new Promise<string>(() => {}));
+        expect(await screen.findByRole('button', { name: 'Install' })).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Download' })).toBeInTheDocument();
+    });
+
+    it('says no README is available when the README is empty', async () => {
+        renderWithReadme(() => Promise.resolve(''));
+        expect(await screen.findByText('No README available')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Install' })).toBeInTheDocument();
     });
 
     it('offers no install menu for an extension that is not downloadable', async () => {

@@ -285,10 +285,6 @@ export const ExtensionDetailOverview: FunctionComponent<ExtensionDetailOverviewP
         );
     };
 
-    if (!readme) {
-        return <DelayedLoadIndicator loading={readmeLoading} />;
-    }
-
     const { extension } = props;
     const tagButton = {
         fontWeight: 'normal',
@@ -342,7 +338,11 @@ export const ExtensionDetailOverview: FunctionComponent<ExtensionDetailOverviewP
                 }
             }}>
             <Box flex={5} sx={{ minWidth: 0, overflow: 'auto' }}>
-                <SanitizedMarkdown content={readme} />
+                {readme === undefined ? (
+                    <DelayedLoadIndicator loading={readmeLoading} />
+                ) : (
+                    <SanitizedMarkdown content={readme || NO_README} />
+                )}
             </Box>
             <Box
                 sx={{
