@@ -15,6 +15,7 @@ This change log covers only the frontend library (webui) of Open VSX.
 - An extension URL with a target platform, `/extension/<namespace>/<name>/<platform>/...`, redirects to the same URL without the platform instead of showing "Extension Not Found" (#2433)
 - Scan admin allow/block and file-decision delete act only on checked rows still listed after a refresh, matching what the confirm dialog shows (#2451)
 - Scan admin allow/block and file-decision confirm dialogs show progress and can't be confirmed again or dismissed while their request is in flight, so a double click no longer sends the decision twice (#2460)
+- The Docker image serves the app for deep links such as `/extension/<namespace>/<name>` instead of a 404: `lib/default/server.js` now bundles the Express version from `yarn.lock` instead of the image installing Express 4
 
 ### Removed
 
@@ -25,6 +26,7 @@ This change log covers only the frontend library (webui) of Open VSX.
 - Bump react-router from 7.18.2 to 7.18.5 (#2479)
 - Bump dompurify from 3.4.17 to 3.5.0 (#2490)
 - Bump cross-spawn from 7.0.6 to 7.1.2 (#2507)
+- Bump body-parser from 2.3.0 to 2.4.0 ([GHSA-27r3-jxmh-p828](https://osv.dev/vulnerability/GHSA-27r3-jxmh-p828))
 
 ## [1.4.0] - 2026-11-09
 
