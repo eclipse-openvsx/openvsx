@@ -219,6 +219,7 @@ describe('a stored personal access token', () => {
     it('is not stored by login when the registry rejects --pat', async () => {
         const registryUrl = await givenRegistry({ error: 'Invalid access token.' });
         await expect(login({ namespace: 'foo', registryUrl, pat: 'given.pat' })).rejects.toThrow('Invalid access token.');
+        expect(prompts.password).not.toHaveBeenCalled();
         expect(entries.size).toBe(0);
     });
 
