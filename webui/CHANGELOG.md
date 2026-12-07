@@ -17,6 +17,7 @@ This change log covers only the frontend library (webui) of Open VSX.
 - Scan admin allow/block and file-decision confirm dialogs show progress and can't be confirmed again or dismissed while their request is in flight, so a double click no longer sends the decision twice (#2460)
 - The review dialog reopens with no comment, one star and no length error after Cancel, so Post Review no longer sends a comment or rating that was cancelled (#2503)
 - The review dialog's star buttons have accessible names ("1 star" to "5 stars"), so screen readers announce which rating each one sets (#2503)
+- The Docker image no longer returns 404 when a page other than `/` is opened directly or reloaded, such as an extension page: it now runs the Express version from `yarn.lock` instead of installing Express 4, which the server's fallback route does not support (#2508)
 
 ### Removed
 
@@ -27,6 +28,7 @@ This change log covers only the frontend library (webui) of Open VSX.
 - Bump react-router from 7.18.2 to 7.18.5 (#2479)
 - Bump dompurify from 3.4.17 to 3.5.0 (#2490)
 - Bump cross-spawn from 7.0.6 to 7.1.2 (#2507)
+- Bump body-parser from 2.3.0 to 2.4.0 ([GHSA-27r3-jxmh-p828](https://osv.dev/vulnerability/GHSA-27r3-jxmh-p828))
 
 ## [1.4.0] - 2026-11-09
 

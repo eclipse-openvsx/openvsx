@@ -25,9 +25,5 @@ COPY --chown=node:node --from=builder /home/node/builder/dist /home/node/webui/d
 COPY --chown=node:node --from=builder /home/node/builder/lib/default/server.js /home/node/webui/lib/default/
 WORKDIR /home/node/webui
 
-# Install Express server
-RUN yarn add express@4.21.0
-RUN yarn add express-rate-limit@7.4.0
-
 EXPOSE 3000
 ENTRYPOINT ["node", "lib/default/server"]
