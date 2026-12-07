@@ -303,6 +303,20 @@ class ExtensionProcessorTest {
         }
     }
 
+    @Test
+    void testEmptyPackageJsonIsReadAsMissing() throws Exception {
+        try (var file = new TempFile("test", ".zip")) {
+            try (var out = new ZipOutputStream(Files.newOutputStream(file.getPath()))) {
+                out.putNextEntry(new ZipEntry("extension/package.json"));
+                out.closeEntry();
+            }
+            try (var processor = new ExtensionProcessor(file)) {
+                var metadata = processor.getPackageMetadata();
+                assertThat(metadata.version()).isEmpty();
+            }
+        }
+    }
+
     private void assertManifestRejected(byte[] manifest) throws IOException {
         try (
                 var file = writeManifestToTempFile(manifest);

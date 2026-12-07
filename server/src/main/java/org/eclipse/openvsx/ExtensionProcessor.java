@@ -160,7 +160,9 @@ public class ExtensionProcessor implements AutoCloseable {
                 if (parser instanceof FromXmlParser xmlParser) {
                     checkUtf8(xmlParser, entryName);
                 }
-                return mapper.readTree(parser);
+                // Unlike the stream overload, reading from a parser yields null for an empty entry.
+                var tree = mapper.readTree(parser);
+                return tree != null ? tree : MissingNode.getInstance();
             }
         } catch (JacksonException exc) {
             // Jackson wraps a failed read, e.g. content past the declared size, as a parse error.
