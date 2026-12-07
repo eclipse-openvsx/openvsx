@@ -133,6 +133,7 @@ describe('a stored personal access token', () => {
     beforeEach(() => {
         vi.spyOn(console, 'log').mockImplementation(() => undefined);
         vi.stubEnv('OVSX_REGISTRY_URL', undefined);
+        vi.stubEnv('OVSX_PAT', undefined);
         entries = new Map();
         store.get.mockImplementation(async (key: string) => entries.get(key));
         store.add.mockImplementation(async (key: string, value: string) => void entries.set(key, value));
@@ -152,8 +153,8 @@ describe('a stored personal access token', () => {
         await Promise.all(stubs.splice(0).map(stub => stub.close()));
     });
 
-    async function givenRegistry(): Promise<string> {
-        const stub = await startRegistryStub(200, { success: 'Valid token' });
+    async function givenRegistry(body: unknown = { success: 'Valid token' }): Promise<string> {
+        const stub = await startRegistryStub(200, body);
         stubs.push(stub);
         return stub.url;
     }
@@ -190,6 +191,35 @@ describe('a stored personal access token', () => {
         const registryUrl = await givenRegistry();
         await login({ namespace: 'foo', registryUrl });
         expect([...entries]).toEqual([[patKey('foo', { registryUrl }), 'typed.pat']]);
+    });
+
+    it('is stored by login from --pat without prompting', async () => {
+        const registryUrl = await givenRegistry();
+        await login({ namespace: 'foo', registryUrl, pat: 'given.pat' });
+        expect(prompts.password).not.toHaveBeenCalled();
+        expect([...entries]).toEqual([[patKey('foo', { registryUrl }), 'given.pat']]);
+    });
+
+    it('is stored by login from OVSX_PAT without prompting', async () => {
+        vi.stubEnv('OVSX_PAT', 'env.pat');
+        const registryUrl = await givenRegistry();
+        await login({ namespace: 'foo', registryUrl });
+        expect(prompts.password).not.toHaveBeenCalled();
+        expect([...entries]).toEqual([[patKey('foo', { registryUrl }), 'env.pat']]);
+    });
+
+    it('is replaced by login from --pat without asking to overwrite', async () => {
+        const registryUrl = await givenRegistry();
+        entries.set(patKey('foo', { registryUrl }), 'old.pat');
+        await login({ namespace: 'foo', registryUrl, pat: 'given.pat' });
+        expect(prompts.confirm).not.toHaveBeenCalled();
+        expect(entries.get(patKey('foo', { registryUrl }))).toBe('given.pat');
+    });
+
+    it('is not stored by login when the registry rejects --pat', async () => {
+        const registryUrl = await givenRegistry({ error: 'Invalid access token.' });
+        await expect(login({ namespace: 'foo', registryUrl, pat: 'given.pat' })).rejects.toThrow('Invalid access token.');
+        expect(entries.size).toBe(0);
     });
 
     it('is removed by logout only for the given registry', async () => {
