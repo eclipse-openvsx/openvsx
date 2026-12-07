@@ -185,11 +185,12 @@ describe('ExtensionDetailReviews', () => {
         const { postReview } = renderReviews({ user: testUser });
 
         await user.click(await screen.findByRole('button', { name: 'Write a Review' }));
-        // the five star buttons come first in the dialog
-        await user.click(within(screen.getByRole('dialog')).getAllByRole('button')[3]);
+        await user.click(screen.getByRole('button', { name: '4 stars' }));
+        expect(within(screen.getByRole('dialog')).getAllByTestId('StarIcon')).toHaveLength(4);
         await user.click(screen.getByRole('button', { name: 'Cancel' }));
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
         await user.click(screen.getByRole('button', { name: 'Write a Review' }));
+        expect(within(screen.getByRole('dialog')).getAllByTestId('StarIcon')).toHaveLength(1);
         await user.click(screen.getByRole('button', { name: 'Post Review' }));
 
         await waitFor(() => expect(postReview).toHaveBeenCalledWith({ rating: 1, comment: '' }, '/review'));
@@ -200,7 +201,8 @@ describe('ExtensionDetailReviews', () => {
         const { postReview } = renderReviews({ user: testUser });
 
         await user.click(await screen.findByRole('button', { name: 'Write a Review' }));
-        await user.click(within(screen.getByRole('dialog')).getAllByRole('button')[3]);
+        await user.click(screen.getByRole('button', { name: '4 stars' }));
+        expect(within(screen.getByRole('dialog')).getAllByTestId('StarIcon')).toHaveLength(4);
         await user.type(screen.getByLabelText('Your Review...'), 'draft');
         // Escape returns focus to "Write a Review" while the dialog is still closing, so Enter reopens it.
         await user.keyboard('{Escape}');

@@ -17,7 +17,10 @@ import { StarRating } from '../../extension-registry-types';
 export const ExtensionRatingStarSetter: FunctionComponent<ExtensionRatingStarSetterProps> = props => {
     const renderStarButton = (number: StarRating): ReactNode => {
         return (
-            <IconButton key={'starbtn' + number} onClick={() => props.handleRatingChange(number)}>
+            <IconButton
+                key={'starbtn' + number}
+                aria-label={number === 1 ? '1 star' : `${number} stars`}
+                onClick={() => props.handleRatingChange(number)}>
                 {number <= props.rating ? <StarIcon /> : <StarBorderIcon />}
             </IconButton>
         );
