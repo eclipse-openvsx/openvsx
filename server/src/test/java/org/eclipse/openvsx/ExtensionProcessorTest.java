@@ -297,6 +297,7 @@ class ExtensionProcessorTest {
                     var file = writeManifestToTempFile(manifest.getBytes(StandardCharsets.UTF_8));
                     var processor = new ExtensionProcessor(file)
             ) {
+                processor.requireUtf8VsixManifest();
                 assertThat(processor.getNamespace()).isEqualTo("p");
                 assertThat(processor.getExtensionName()).isEqualTo("e");
             }
@@ -322,9 +323,11 @@ class ExtensionProcessorTest {
                 var file = writeManifestToTempFile(manifest);
                 var processor = new ExtensionProcessor(file)
         ) {
-            assertThatThrownBy(processor::getNamespace)
+            assertThatThrownBy(processor::requireUtf8VsixManifest)
                     .isExactlyInstanceOf(ErrorResultException.class)
                     .hasMessage("extension.vsixmanifest must be encoded as UTF-8.");
+            // A stored or mirrored package stays readable.
+            assertThat(processor.getNamespace()).isEqualTo("p");
         }
     }
 

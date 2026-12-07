@@ -166,6 +166,7 @@ public class ExtensionService {
             return publishVersionWithScan(processor, au);
         } else {
             try {
+                processor.requireUtf8VsixManifest();
                 doPublish(processor, null, au, TimeUtil.getCurrentUTC(), true);
             } catch (ErrorResultException exc) {
                 // In case publication fails early on we need to
@@ -191,6 +192,7 @@ public class ExtensionService {
             // extension version can not be published anyway, e.g. because the publisher lacks the access
             // rights for the namespace or the version is published already.
             publishHandler.checkPublishPreconditions(processor, au.userData());
+            processor.requireUtf8VsixManifest();
 
             scan = scanService.initializeScan(processor, au.userData());
 

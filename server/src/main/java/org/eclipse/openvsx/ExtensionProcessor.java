@@ -99,6 +99,7 @@ public class ExtensionProcessor implements AutoCloseable {
     private ZipFile zipFile;
     private JsonNode packageJson;
     private JsonNode vsixManifest;
+    private boolean vsixManifestUtf8;
 
     public ExtensionProcessor(TempFile extensionFile) {
         this.extensionFile = extensionFile;
@@ -158,7 +159,7 @@ public class ExtensionProcessor implements AutoCloseable {
             }
             try (var parser = mapper.createParser(stream)) {
                 if (parser instanceof FromXmlParser xmlParser) {
-                    checkUtf8(xmlParser, entryName);
+                    vsixManifestUtf8 = isUtf8(xmlParser);
                 }
                 // Unlike the stream overload, reading from a parser yields null for an empty entry.
                 var tree = mapper.readTree(parser);
@@ -176,13 +177,21 @@ public class ExtensionProcessor implements AutoCloseable {
         }
     }
 
-    // vsce writes the manifest as UTF-8, and tools reading it may assume so.
-    private void checkUtf8(FromXmlParser parser, String entryName) {
+    private boolean isUtf8(FromXmlParser parser) {
         var reader = parser.getStaxReader();
         var declared = reader.getCharacterEncodingScheme();
-        if (!"UTF-8".equalsIgnoreCase(reader.getEncoding())
-                || (declared != null && !"UTF-8".equalsIgnoreCase(declared))) {
-            throw new ErrorResultException(entryName + " must be encoded as UTF-8.");
+        return "UTF-8".equalsIgnoreCase(reader.getEncoding())
+                && (declared == null || "UTF-8".equalsIgnoreCase(declared));
+    }
+
+    /**
+     * Rejects a package whose extension.vsixmanifest is not encoded as UTF-8, as vsce writes it and tools
+     * reading it may assume. Only for new uploads: stored and mirrored packages may predate the check.
+     */
+    public void requireUtf8VsixManifest() {
+        loadVsixManifest();
+        if (!vsixManifestUtf8) {
+            throw new ErrorResultException(VSIX_MANIFEST + " must be encoded as UTF-8.");
         }
     }
 

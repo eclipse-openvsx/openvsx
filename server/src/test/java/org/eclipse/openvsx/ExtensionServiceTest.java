@@ -357,6 +357,35 @@ class ExtensionServiceTest {
                 .publishAsync(Mockito.any(), Mockito.any(), Mockito.any());
     }
 
+    @Test
+    void shouldRejectAnUploadWhoseManifestIsNotUtf8() {
+        assertNonUtf8ManifestRejected();
+        Mockito.verifyNoInteractions(publishHandler);
+    }
+
+    @Test
+    void shouldRejectAnUploadWhoseManifestIsNotUtf8BeforeScanning() {
+        Mockito.when(scanService.isEnabled()).thenReturn(true);
+        assertNonUtf8ManifestRejected();
+        Mockito.verify(scanService, Mockito.never()).initializeScan(Mockito.any(), Mockito.any());
+        Mockito.verify(publishHandler, Mockito.never())
+                .createExtensionVersion(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
+    }
+
+    private void assertNonUtf8ManifestRejected() {
+        var processor = Mockito.mock(ExtensionProcessor.class);
+        Mockito.doThrow(new ErrorResultException("extension.vsixmanifest must be encoded as UTF-8."))
+                .when(processor).requireUtf8VsixManifest();
+        var token = mockToken();
+
+        assertThatThrownBy(
+                () -> svc.publishVersion(
+                        processor,
+                        new AccessTokenAuthentication(token.getUser(), token.getType(), token.getId(), null)))
+                .isInstanceOf(ErrorResultException.class)
+                .hasMessage("extension.vsixmanifest must be encoded as UTF-8.");
+    }
+
     /**
      * The ceiling is an unrestricted positive long. The read limit is one byte above it, which at
      * Long.MAX_VALUE wraps negative and is rejected outright - every publish would fail on a registry
