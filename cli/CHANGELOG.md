@@ -17,6 +17,10 @@ This change log covers only the command line interface (CLI) of Open VSX.
 - `publish` given both a package file and `-i` exits with status 1 instead of 0, so scripts and CI see the failure; its usage and that of an unknown command go to stderr instead of stdout (#2485)
 - `show` counts every version it leaves out of the history table, instead of only those in the first 100 version/platform entries, which under-reported extensions with long histories (#2489)
 
+### Dependencies
+
+- Bump cross-spawn from 7.0.6 to 7.1.2 (#2505)
+
 ## [1.4.0] - 2026-11-09
 
 ### Added
