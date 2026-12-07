@@ -22,7 +22,7 @@ export default async function login(options: LoginOptions) {
 	const store = await openDefaultStore();
 	let pat = options.pat;
 	if (pat) {
-		await doVerifyPat({ ...options, namespace: options.namespace, pat });
+		await doVerifyPat(options);
 	} else {
 		if (await getStoredPAT(store, options.namespace, options)) {
 			console.log(`Namespace '${options.namespace}' is already known.`);
