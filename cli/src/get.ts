@@ -137,7 +137,9 @@ async function download(registry: Registry, extension: Extension, output?: strin
 }
 
 function downloadFileName(downloadUrl: string): string {
-    const encoded = downloadUrl.substring(downloadUrl.lastIndexOf('/') + 1);
+    // Strip query and fragment textually: URL parsing would normalize `\` and `..` before checkFileName sees them.
+    const urlPath = downloadUrl.split(/[?#]/, 1)[0];
+    const encoded = urlPath.substring(urlPath.lastIndexOf('/') + 1);
     let fileName: string;
     try {
         fileName = decodeURIComponent(encoded);

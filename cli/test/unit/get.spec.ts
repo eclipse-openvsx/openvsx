@@ -130,6 +130,16 @@ describe('get', () => {
             expect(read('my ext.vsix')).toBe(VSIX);
         });
 
+        it.each([
+            ['a query string', 'acme.tool-2.0.0.vsix?sig=abc'],
+            ['a query string containing a slash', 'acme.tool-2.0.0.vsix?redirect=/evil.vsix'],
+            ['a fragment containing a slash', 'acme.tool-2.0.0.vsix#/evil.vsix']
+        ])('takes the file name from the URL path, ignoring %s', async (_, downloadName) => {
+            await get({}, { downloadName });
+
+            expect(fs.readdirSync(cwd)).toEqual(['acme.tool-2.0.0.vsix']);
+        });
+
         it('saves into an existing directory under the file name from the download URL', async () => {
             fs.mkdirSync(path.join(cwd, 'out'));
 

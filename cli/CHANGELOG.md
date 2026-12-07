@@ -12,6 +12,7 @@ This change log covers only the command line interface (CLI) of Open VSX.
 - `get -v <range>` downloads the highest version that satisfies the range instead of the first match in the registry's version list, which could be an older pre-release (#2468)
 - `get` rejects a file name from the registry that is not a plain name (such as `..%2F` or `..\`), instead of writing the download or metadata outside the output directory (#2474)
 - `get -v` finds versions older than the 100 newest an extension lists in its metadata, instead of failing with "no published version matching" (#2472)
+- `get` names the download after the last segment of the download URL's path, instead of including its query string or fragment, which could pick a different name or fail on Windows (#2502)
 - `verify` checks a platform-specific package against the signature of the target recorded in its `extension.vsixmanifest` when `-t` is omitted, instead of reporting a genuine package as possibly tampered with (#2481)
 - `verify` checks versions older than the 100 newest an extension lists in its metadata, instead of failing with "has no published version" (#2483)
 - `publish` given both a package file and `-i` exits with status 1 instead of 0, so scripts and CI see the failure; its usage and that of an unknown command go to stderr instead of stdout (#2485)
