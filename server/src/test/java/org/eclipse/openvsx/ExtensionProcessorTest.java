@@ -269,6 +269,78 @@ class ExtensionProcessorTest {
         }
     }
 
+    @Test
+    void testVsixManifestInAnotherEncodingIsRejected() throws Exception {
+        var manifest = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><PackageManifest><Metadata>"
+                + "<Identity Publisher=\"p\" Id=\"e\"/></Metadata></PackageManifest>";
+        assertManifestRejected(manifest.getBytes(StandardCharsets.ISO_8859_1));
+    }
+
+    @Test
+    void testUtf16VsixManifestIsRejected() throws Exception {
+        var xml = "<PackageManifest><Metadata><Identity Publisher=\"p\" Id=\"e\"/></Metadata></PackageManifest>";
+        assertManifestRejected(("\uFEFF" + xml).getBytes(StandardCharsets.UTF_16LE));
+        assertManifestRejected(
+                ("<?xml version=\"1.0\" encoding=\"UTF-16BE\"?>" + xml).getBytes(StandardCharsets.UTF_16BE));
+        assertManifestRejected(("<?xml version=\"1.0\" encoding=\"UTF-16\"?>" + xml).getBytes(StandardCharsets.UTF_16));
+    }
+
+    @Test
+    void testUtf8VsixManifestIsAccepted() throws Exception {
+        var xml = "<PackageManifest><Metadata><Identity Publisher=\"p\" Id=\"e\"/></Metadata></PackageManifest>";
+        for (var manifest : List.of(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>" + xml,
+                "<?xml version=\"1.0\"?>" + xml,
+                "\uFEFF<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + xml,
+                xml)) {
+            try (
+                    var file = writeManifestToTempFile(manifest.getBytes(StandardCharsets.UTF_8));
+                    var processor = new ExtensionProcessor(file)
+            ) {
+                processor.requireUtf8VsixManifest();
+                assertThat(processor.getNamespace()).isEqualTo("p");
+                assertThat(processor.getExtensionName()).isEqualTo("e");
+            }
+        }
+    }
+
+    @Test
+    void testEmptyPackageJsonIsReadAsMissing() throws Exception {
+        try (var file = new TempFile("test", ".zip")) {
+            try (var out = new ZipOutputStream(Files.newOutputStream(file.getPath()))) {
+                out.putNextEntry(new ZipEntry("extension/package.json"));
+                out.closeEntry();
+            }
+            try (var processor = new ExtensionProcessor(file)) {
+                var metadata = processor.getPackageMetadata();
+                assertThat(metadata.version()).isEmpty();
+            }
+        }
+    }
+
+    private void assertManifestRejected(byte[] manifest) throws IOException {
+        try (
+                var file = writeManifestToTempFile(manifest);
+                var processor = new ExtensionProcessor(file)
+        ) {
+            assertThatThrownBy(processor::requireUtf8VsixManifest)
+                    .isExactlyInstanceOf(ErrorResultException.class)
+                    .hasMessage("extension.vsixmanifest must be encoded as UTF-8.");
+            // A stored or mirrored package stays readable.
+            assertThat(processor.getNamespace()).isEqualTo("p");
+        }
+    }
+
+    private TempFile writeManifestToTempFile(byte[] manifest) throws IOException {
+        var file = new TempFile("test", ".zip");
+        try (var out = new ZipOutputStream(Files.newOutputStream(file.getPath()))) {
+            out.putNextEntry(new ZipEntry("extension.vsixmanifest"));
+            out.write(manifest);
+            out.closeEntry();
+        }
+        return file;
+    }
+
     private List<String> tags(int count) {
         // Named so that the alphabetical order the tags are stored in matches the declaration order.
         return IntStream.rangeClosed(1, count).mapToObj(i -> String.format("tag-%03d", i)).toList();

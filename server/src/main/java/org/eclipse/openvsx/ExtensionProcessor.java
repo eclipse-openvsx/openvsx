@@ -35,6 +35,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.MissingNode;
 import tools.jackson.dataformat.xml.XmlMapper;
+import tools.jackson.dataformat.xml.deser.FromXmlParser;
 
 import org.eclipse.openvsx.adapter.ExtensionQueryResult;
 import org.eclipse.openvsx.entities.ExtensionVersion;
@@ -98,6 +99,7 @@ public class ExtensionProcessor implements AutoCloseable {
     private ZipFile zipFile;
     private JsonNode packageJson;
     private JsonNode vsixManifest;
+    private boolean vsixManifestUtf8;
 
     public ExtensionProcessor(TempFile extensionFile) {
         this.extensionFile = extensionFile;
@@ -155,7 +157,14 @@ public class ExtensionProcessor implements AutoCloseable {
             if (stream == null) {
                 throw new ErrorResultException(entryNotFoundMessage(entryName));
             }
-            return mapper.readTree(stream);
+            try (var parser = mapper.createParser(stream)) {
+                if (parser instanceof FromXmlParser xmlParser) {
+                    vsixManifestUtf8 = isUtf8(xmlParser);
+                }
+                // Unlike the stream overload, reading from a parser yields null for an empty entry.
+                var tree = mapper.readTree(parser);
+                return tree != null ? tree : MissingNode.getInstance();
+            }
         } catch (JacksonException exc) {
             // Jackson wraps a failed read, e.g. content past the declared size, as a parse error.
             var readFailure = ExceptionUtils.throwableOfType(exc, IOException.class);
@@ -165,6 +174,24 @@ public class ExtensionProcessor implements AutoCloseable {
             throw new ErrorResultException("Invalid " + format + " format in " + entryName + ": " + exc.getMessage());
         } catch (IOException exc) {
             throw ArchiveUtil.failedToRead(entryName, exc);
+        }
+    }
+
+    private boolean isUtf8(FromXmlParser parser) {
+        var reader = parser.getStaxReader();
+        var declared = reader.getCharacterEncodingScheme();
+        return "UTF-8".equalsIgnoreCase(reader.getEncoding())
+                && (declared == null || "UTF-8".equalsIgnoreCase(declared));
+    }
+
+    /**
+     * Rejects a package whose extension.vsixmanifest is not encoded as UTF-8, as vsce writes it and tools
+     * reading it may assume. Only for new uploads: stored and mirrored packages may predate the check.
+     */
+    public void requireUtf8VsixManifest() {
+        loadVsixManifest();
+        if (!vsixManifestUtf8) {
+            throw new ErrorResultException(VSIX_MANIFEST + " must be encoded as UTF-8.");
         }
     }
 
