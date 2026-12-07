@@ -190,6 +190,41 @@ class ExtensionControlServiceTest {
     }
 
     @Test
+    void clearsReplacementWhenRemovedFromDeprecatedEntry() {
+        var replacement = extension("replacement", false, true);
+        var extension = extension("ext", true, true); // deprecated, with a replacement on record
+        extension.setReplacement(replacement);
+        mockExtension(extension);
+
+        // The control file still lists the extension as deprecated, but without an `extension` block.
+        service.updateExtension(new ExtensionId(NAMESPACE, "ext"), true, null, true);
+
+        assertThat(extension.getReplacement())
+                .as("a replacement dropped from the control file must be cleared")
+                .isNull();
+        verifyCachesEvicted(extension);
+    }
+
+    @Test
+    void doesNotPointAtItself() {
+        var previousReplacement = extension("old-replacement", false, true);
+        var extension = extension("ext", true, true);
+        extension.setReplacement(previousReplacement);
+        mockExtension(extension);
+
+        service.updateExtension(
+                new ExtensionId(NAMESPACE, "ext"),
+                true,
+                new ExtensionId(NAMESPACE, "ext"),
+                true);
+
+        assertThat(extension.getReplacement())
+                .as("an extension must not be its own replacement")
+                .isNull();
+        verifyCachesEvicted(extension);
+    }
+
+    @Test
     void doesNotEvictCachesWhenNothingChanged() {
         var replacement = extension("replacement", false, true);
         var extension = extension("ext", true, true); // already deprecated

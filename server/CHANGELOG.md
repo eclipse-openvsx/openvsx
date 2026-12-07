@@ -35,6 +35,7 @@ Releases up to and including v1.2.0 were backfilled from the GitHub release note
 - A scanner job whose recovery re-enqueue was lost now fails after an hour instead of staying queued forever
 - An error while completing one scan no longer rolls back the other scanner job timeouts of the same watchdog run
 - A server restart no longer starts an additional polling chain for every pending async scanner job; the watchdog and startup recovery restart polling only for a job whose polling stopped
+- Removing the replacement from a deprecated entry in the extension control file now clears the stored replacement instead of keeping the old one, and a replacement pointing at the extension itself is ignored ([#2469](https://github.com/eclipse-openvsx/openvsx/issues/2469))
 - Uploads whose `extension.vsixmanifest` is not encoded as UTF-8 are rejected
 
 ### Dependencies

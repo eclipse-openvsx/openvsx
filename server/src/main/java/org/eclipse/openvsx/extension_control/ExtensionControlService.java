@@ -146,15 +146,19 @@ public class ExtensionControlService {
         var oldReplacement = extension.getReplacement();
         extension.setDeprecated(deprecated);
         extension.setDownloadable(downloadable);
-        if (!deprecated) {
-            // A replacement only makes sense on a deprecated extension. Without this, un-deprecating
-            // (whether via an explicit `false` entry or the control file dropping the entry entirely)
-            // would leave the old pointer in place, and LocalRegistryService#toReplacementJson surfaces
-            // it regardless of the deprecated flag.
+        if (!deprecated || replacementId == null) {
+            // The control file is the source of truth: no replacement listed means none stored.
+            // LocalRegistryService#toReplacementJson surfaces it regardless of the deprecated flag.
             extension.setReplacement(null);
-        } else if (replacementId != null) {
+        } else {
             var replacement = repositories.findExtension(replacementId.extension(), replacementId.namespace());
-            if (replacement == null || !replacement.isActive()) {
+            if (replacement != null && replacement.getId() == extension.getId()) {
+                // A self-reference is meaningless and makes Extension#hashCode recurse forever.
+                logger.warn(
+                        "Ignoring self-referencing replacement configured for {}",
+                        NamingUtil.toExtensionId(extension));
+                extension.setReplacement(null);
+            } else if (replacement == null || !replacement.isActive()) {
                 // Never point at a replacement that does not exist or has no active version; such a
                 // pointer would surface a dead replacement link on the extension.
                 if (replacement != null) {
