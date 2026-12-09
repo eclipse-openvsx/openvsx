@@ -145,12 +145,32 @@ public final class NameSquattingJson {
             @Schema(description = "Whether the target counts as popular next to the look-alike") boolean popular
     ) {}
 
+    @Schema(
+        name = "NameSquattingNamespaceCursor",
+        description = "Where a page of namespace pairs ended: pass its fields back to load the next one"
+    )
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record NamespaceCursor(
+            @Schema(
+                description = "Downloads of the last pair's target; absent on the first page"
+            ) @Nullable Long afterTargetDownloads,
+            @Schema(
+                description = "Name of the last pair's target; absent on the first page"
+            ) @Nullable String afterTarget,
+            @Schema(
+                description = "Name of the last pair's look-alike; absent on the first page"
+            ) @Nullable String afterLookalike,
+            @Schema(
+                description = "When the last pair's look-alike first published, as the server wrote it; absent when it never did"
+            ) @Nullable String afterLookalikeFirstPublished
+    ) {}
+
     @Schema(name = "NameSquattingNamespacePairs")
     public record NamespacePairs(
             List<NamespacePair> pairs,
             @Schema(description = "Pairs not allowed, popular or not") int total,
             @Schema(description = "Of those, the pairs with a popular target") int popularTotal,
-            @Schema(description = "The offset the page starts at") int offset,
+            NamespaceCursor next,
             @Schema(description = "Whether more pairs follow the page") boolean hasMore
     ) {}
 

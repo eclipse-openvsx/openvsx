@@ -12,7 +12,7 @@
  *****************************************************************************/
 
 import { useContext } from 'react';
-import { InfiniteData, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { InfiniteData, keepPreviousData, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { MainContext } from '../../../context';
 import type { ExtensionRegistryService } from '../../../extension-registry-service';
 import { isNotFound } from '../../../server-request';
@@ -26,6 +26,7 @@ import type {
     NameSquattingGroup,
     NameSquattingNamespaceAllowlist,
     NameSquattingNamespaceAllowRequest,
+    NameSquattingNamespaceCursor,
     NameSquattingNamespacePair,
     NameSquattingNamespacePairs,
     NameSquattingNamespaceSort,
@@ -45,7 +46,7 @@ export const nameSquattingKeys = {
     allNamespaces: () => [...nameSquattingKeys.all, 'namespaces'] as const,
     namespaces: (view: NamespacePairsView) =>
         [...nameSquattingKeys.allNamespaces(), view.popularOnly, view.sort] as const,
-    namespaceAllowlist: () => [...nameSquattingKeys.allNamespaces(), 'allowlist'] as const
+    namespaceAllowlist: (search: string) => [...nameSquattingKeys.allNamespaces(), 'allowlist', search] as const
 };
 
 export interface NamespacePairsView {
@@ -108,8 +109,15 @@ export const mergeAllowlistPages = (
 export const collisionPairKey = (anchor: NameSquattingExtension, lookalike: NameSquattingExtension): string =>
     `${extensionId(anchor)}/${extensionId(lookalike)}`;
 
+/**
+ * The key a pair is selected and listed under, whichever namespace is its target: downloads can change
+ * which one is, between two lookups of the server.
+ */
 export const namespacePairKey = (pair: NameSquattingNamespacePair): string =>
-    `${pair.target.name}/${pair.lookalike.name}`;
+    [pair.target.name, pair.lookalike.name]
+        .map(name => name.toLowerCase())
+        .sort()
+        .join('/');
 
 export interface NamespacePairList {
     pairs: NameSquattingNamespacePair[];
@@ -119,9 +127,11 @@ export interface NamespacePairList {
 
 /**
  * Joins the pages into one list, the totals from the latest. The server looks the pairs up again once
- * its cached copy expires, which can shift a pair onto the next page; it is shown once.
+ * its cached copy expires, which can move a pair onto the next page; it is shown once.
  */
-export const mergeNamespacePairPages = (data: InfiniteData<NameSquattingNamespacePairs, number>): NamespacePairList => {
+export const mergeNamespacePairPages = (
+    data: InfiniteData<NameSquattingNamespacePairs, NameSquattingNamespaceCursor>
+): NamespacePairList => {
     const pairs = new Map<string, NameSquattingNamespacePair>();
     for (const pair of data.pages.flatMap(page => page.pairs)) {
         const key = namespacePairKey(pair);
@@ -202,24 +212,26 @@ export const useNameSquattingNamespacePairs = (view: NamespacePairsView) => {
                 pageParam,
                 NAMESPACE_PAIRS_PAGE_SIZE
             ),
-        initialPageParam: 0,
-        getNextPageParam: lastPage => (lastPage.hasMore ? lastPage.offset + lastPage.pairs.length : undefined),
+        initialPageParam: {} as NameSquattingNamespaceCursor,
+        getNextPageParam: lastPage => (lastPage.hasMore ? lastPage.next : undefined),
         select: mergeNamespacePairPages,
         retry: false
     });
 };
 
-export const useNameSquattingNamespaceAllowlist = () => {
+/** The allowed namespace pairs the server finds for `search`, every one when it is empty. */
+export const useNameSquattingNamespaceAllowlist = (search: string) => {
     const { service } = useContext(MainContext);
     return useInfiniteQuery({
-        queryKey: nameSquattingKeys.namespaceAllowlist(),
+        queryKey: nameSquattingKeys.namespaceAllowlist(search),
         queryFn: ({ signal, pageParam }) =>
-            service.admin.getNameSquattingNamespaceAllowlist(signal, pageParam, ALLOWLIST_PAGE_SIZE),
+            service.admin.getNameSquattingNamespaceAllowlist(signal, search, pageParam, ALLOWLIST_PAGE_SIZE),
         initialPageParam: 0,
         getNextPageParam: (lastPage: NameSquattingNamespaceAllowlist) =>
             lastPage.hasMore ? lastPage.page + 1 : undefined,
-        // An allow removed meanwhile shifts the next page back by one, repeating its first entry.
-        select: data => [...new Map(data.pages.flatMap(page => page.allows).map(allow => [allow.id, allow])).values()]
+        // An allow added meanwhile shifts the next page on by one, repeating its first entry.
+        select: data => [...new Map(data.pages.flatMap(page => page.allows).map(allow => [allow.id, allow])).values()],
+        placeholderData: keepPreviousData
     });
 };
 

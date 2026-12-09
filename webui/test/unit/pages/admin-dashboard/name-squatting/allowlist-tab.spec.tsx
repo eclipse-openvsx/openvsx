@@ -198,4 +198,43 @@ describe('AllowlistTab', () => {
 
         expect(await screen.findByText('No allowed namespaces yet')).toBeInTheDocument();
     });
+
+    // The allows not loaded yet are searched too, so a pair on a later page is not reported missing.
+    it('searches every allowed namespace pair on the server', async () => {
+        const user = userEvent.setup();
+        const admin = mountTab(
+            {
+                getNameSquattingNamespaceAllowlist: vi
+                    .fn()
+                    .mockResolvedValueOnce({ allows: [namespaceAllow(7, 'redhaat', 'redhat')], page: 0, hasMore: true })
+                    .mockResolvedValue({ allows: [namespaceAllow(42, 'pyth0n', 'python')], page: 0, hasMore: false })
+            },
+            '/?tab=allowlist&kind=namespaces'
+        );
+        await screen.findByText('redhaat');
+
+        await user.type(screen.getByLabelText('Search allowed namespaces'), ' Pyth ');
+
+        expect(await screen.findByText('pyth0n')).toBeInTheDocument();
+        expect(admin.getNameSquattingNamespaceAllowlist).toHaveBeenLastCalledWith(expect.anything(), 'Pyth', 0, 25);
+        expect(screen.queryByText('redhaat')).not.toBeInTheDocument();
+    });
+
+    it('says no allowed pair matches a search the server found nothing for', async () => {
+        const user = userEvent.setup();
+        mountTab(
+            {
+                getNameSquattingNamespaceAllowlist: vi
+                    .fn()
+                    .mockResolvedValueOnce({ allows: [namespaceAllow(7, 'redhaat', 'redhat')], page: 0, hasMore: true })
+                    .mockResolvedValue({ allows: [], page: 0, hasMore: false })
+            },
+            '/?tab=allowlist&kind=namespaces'
+        );
+        await screen.findByText('redhaat');
+
+        await user.type(screen.getByLabelText('Search allowed namespaces'), 'zzz');
+
+        expect(await screen.findByText('No allowed namespaces match this search')).toBeInTheDocument();
+    });
 });

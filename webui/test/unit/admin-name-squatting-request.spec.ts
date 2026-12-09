@@ -83,25 +83,54 @@ describe('admin name squatting requests', () => {
         expect(init.method).toBe('DELETE');
     });
 
-    it('asks for the namespace pairs of the view and page it was given', async () => {
-        const fetchMock = stubFetch(jsonResponse({ pairs: [], total: 0, popularTotal: 0, offset: 25, hasMore: false }));
+    it('asks for the first namespace pairs of the view without a cursor', async () => {
+        const fetchMock = stubFetch(jsonResponse({ pairs: [], total: 0, popularTotal: 0, next: {}, hasMore: false }));
         const service = new ExtensionRegistryService('https://registry.test');
 
-        await service.admin.getNameSquattingNamespacePairs(new AbortController().signal, false, 'newest', 25, 25);
+        await service.admin.getNameSquattingNamespacePairs(new AbortController().signal, false, 'newest', {}, 25);
 
         expect(String(fetchMock.mock.calls[0][0])).toBe(
-            'https://registry.test/admin/name-squatting/namespaces?popularOnly=false&sort=newest&offset=25&size=25'
+            'https://registry.test/admin/name-squatting/namespaces?popularOnly=false&sort=newest&size=25'
         );
     });
 
-    it('asks for the namespace allowlist page it was given', async () => {
-        const fetchMock = stubFetch(jsonResponse({ allows: [], page: 1, hasMore: false }));
+    it('resumes the namespace pairs after the pair the cursor names', async () => {
+        const fetchMock = stubFetch(jsonResponse({ pairs: [], total: 0, popularTotal: 0, next: {}, hasMore: false }));
         const service = new ExtensionRegistryService('https://registry.test');
 
-        await service.admin.getNameSquattingNamespaceAllowlist(new AbortController().signal, 1, 25);
+        await service.admin.getNameSquattingNamespacePairs(
+            new AbortController().signal,
+            true,
+            'newest',
+            {
+                afterTargetDownloads: 50000,
+                afterTarget: 'redhat',
+                afterLookalike: 'redhaat',
+                afterLookalikeFirstPublished: '2026-01-01T00:00:00.000123'
+            },
+            25
+        );
+
+        expect(String(fetchMock.mock.calls[0][0])).toBe(
+            'https://registry.test/admin/name-squatting/namespaces?popularOnly=true&sort=newest&afterTargetDownloads=50000&afterTarget=redhat&afterLookalike=redhaat&afterLookalikeFirstPublished=2026-01-01T00%3A00%3A00.000123&size=25'
+        );
+    });
+
+    it('asks for the namespace allowlist page it was given, searching only when asked', async () => {
+        const fetchMock = stubFetch(
+            jsonResponse({ allows: [], page: 1, hasMore: false }),
+            jsonResponse({ allows: [], page: 0, hasMore: false })
+        );
+        const service = new ExtensionRegistryService('https://registry.test');
+
+        await service.admin.getNameSquattingNamespaceAllowlist(new AbortController().signal, '', 1, 25);
+        await service.admin.getNameSquattingNamespaceAllowlist(new AbortController().signal, 'Red', 0, 25);
 
         expect(String(fetchMock.mock.calls[0][0])).toBe(
             'https://registry.test/admin/name-squatting/namespaces/allowlist?page=1&size=25'
+        );
+        expect(String(fetchMock.mock.calls[1][0])).toBe(
+            'https://registry.test/admin/name-squatting/namespaces/allowlist?search=Red&page=0&size=25'
         );
     });
 

@@ -25,7 +25,8 @@ import {
 import {
     mergeAllowlistPages,
     mergeCollisionPages,
-    mergeNamespacePairPages
+    mergeNamespacePairPages,
+    namespacePairKey
 } from '../../../../../src/pages/admin-dashboard/name-squatting/use-name-squatting';
 
 const ext = (namespace: string, name: string, displayName = name): NameSquattingExtension => ({
@@ -205,25 +206,50 @@ describe('merging pages', () => {
 
     // The server looks the pairs up again once its copy expires, which can push a pair onto the next page.
     it('shows a namespace pair repeated on the next page once, with the latest totals', () => {
-        const namespace = (name: string) => ({ name, downloads: 0, activeExtensions: 1 });
-        const pair = (lookalike: string) => ({
-            target: namespace('redhat'),
-            lookalike: namespace(lookalike),
-            editDistance: 1,
-            similarity: 0.5,
-            separatorOnly: false,
-            sharedMember: false,
-            popular: true
-        });
         const merged = mergeNamespacePairPages({
-            pageParams: [0, 1],
+            pageParams: [{}, { afterTarget: 'redhat' }],
             pages: [
-                { pairs: [pair('redhaat')], total: 2, popularTotal: 2, offset: 0, hasMore: true },
-                { pairs: [pair('redhaat'), pair('red-hat')], total: 3, popularTotal: 2, offset: 1, hasMore: false }
+                { pairs: [namespacePair('redhat', 'redhaat')], total: 2, popularTotal: 2, next: {}, hasMore: true },
+                {
+                    pairs: [namespacePair('redhat', 'redhaat'), namespacePair('redhat', 'red-hat')],
+                    total: 3,
+                    popularTotal: 2,
+                    next: {},
+                    hasMore: false
+                }
             ]
         });
 
         expect(merged.pairs.map(p => p.lookalike.name)).toEqual(['redhaat', 'red-hat']);
         expect(merged.total).toBe(3);
     });
+
+    // Which side has more downloads can change between two lookups of the server, turning the pair round.
+    it('shows a namespace pair once when a later page has it the other way round', () => {
+        const merged = mergeNamespacePairPages({
+            pageParams: [{}, { afterTarget: 'redhat' }],
+            pages: [
+                { pairs: [namespacePair('redhat', 'RedHaat')], total: 1, popularTotal: 1, next: {}, hasMore: true },
+                { pairs: [namespacePair('redhaat', 'RedHat')], total: 1, popularTotal: 1, next: {}, hasMore: false }
+            ]
+        });
+
+        expect(merged.pairs).toHaveLength(1);
+        expect(namespacePairKey(namespacePair('redhat', 'RedHaat'))).toBe(
+            namespacePairKey(namespacePair('redhaat', 'RedHat'))
+        );
+    });
 });
+
+function namespacePair(target: string, lookalike: string) {
+    const namespace = (name: string) => ({ name, downloads: 0, activeExtensions: 1 });
+    return {
+        target: namespace(target),
+        lookalike: namespace(lookalike),
+        editDistance: 1,
+        similarity: 0.5,
+        separatorOnly: false,
+        sharedMember: false,
+        popular: true
+    };
+}

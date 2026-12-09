@@ -729,13 +729,25 @@ export interface NameSquattingNamespacePair {
 /** `downloads`: the most downloaded target first; `newest`: the most recently first published look-alike first. */
 export type NameSquattingNamespaceSort = 'downloads' | 'newest';
 
+/** Where a page of namespace pairs ended; pass it back unchanged to load the next one. */
+export interface NameSquattingNamespaceCursor {
+    /** Downloads of the last pair's target, absent on the first page. */
+    afterTargetDownloads?: number;
+    /** Name of the last pair's target, absent on the first page. */
+    afterTarget?: string;
+    /** Name of the last pair's look-alike, absent on the first page. */
+    afterLookalike?: string;
+    /** When the last pair's look-alike first published, absent when it never did. */
+    afterLookalikeFirstPublished?: string;
+}
+
 export interface NameSquattingNamespacePairs {
     pairs: NameSquattingNamespacePair[];
     /** Pairs not allowed, popular or not. */
     total: number;
     /** Of those, the pairs with a popular target. */
     popularTotal: number;
-    offset: number;
+    next: NameSquattingNamespaceCursor;
     hasMore: boolean;
 }
 

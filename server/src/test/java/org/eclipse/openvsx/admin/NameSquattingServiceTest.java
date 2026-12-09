@@ -71,6 +71,12 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
 
     private static final NameSquattingJson.Cursor FIRST = new NameSquattingJson.Cursor(null, null, null);
 
+    private static final NameSquattingJson.NamespaceCursor FIRST_PAIRS = new NameSquattingJson.NamespaceCursor(
+            null,
+            null,
+            null,
+            null);
+
     @Autowired
     EntityManager em;
 
@@ -528,11 +534,12 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
         persistNamespacePair(60_000, 0);
         var all = namespacePairs(false, NameSquattingService.NamespaceSort.DOWNLOADS);
 
-        var page = service.findNamespacePairs(false, NameSquattingService.NamespaceSort.DOWNLOADS, 1, 1);
+        var first = service.findNamespacePairs(false, NameSquattingService.NamespaceSort.DOWNLOADS, FIRST_PAIRS, 1);
+        var second = service.findNamespacePairs(false, NameSquattingService.NamespaceSort.DOWNLOADS, first.next(), 1);
 
-        assertThat(page.pairs()).containsExactly(all.pairs().get(1));
-        assertThat(page.offset()).isEqualTo(1);
-        assertThat(page.hasMore()).isEqualTo(all.total() > 2);
+        assertThat(first.pairs()).containsExactly(all.pairs().get(0));
+        assertThat(second.pairs()).containsExactly(all.pairs().get(1));
+        assertThat(second.hasMore()).isEqualTo(all.total() > 2);
     }
 
     @Test
@@ -544,10 +551,11 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
                 namespaceAllowRequest(lookalike, repositories.findNamespace(target), "Same publisher"),
                 admin);
         em.flush();
-        var afterAllow = service.findNamespacePairs(false, NameSquattingService.NamespaceSort.DOWNLOADS, 0, 100_000);
+        var afterAllow = service
+                .findNamespacePairs(false, NameSquattingService.NamespaceSort.DOWNLOADS, FIRST_PAIRS, 100_000);
 
         assertThat(targets(afterAllow)).doesNotContain(target);
-        assertThat(service.findNamespaceAllowlist(0, 100).allows())
+        assertThat(service.findNamespaceAllowlist(null, 0, 100).allows())
                 .filteredOn(allow -> allow.namespace().equals(lookalike.getName()))
                 .singleElement()
                 .satisfies(allow -> {
@@ -556,14 +564,15 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
                     assertThat(allow.decidedBy()).isEqualTo(admin.getLoginName());
                 });
 
-        var allowId = service.findNamespaceAllowlist(0, 100).allows().stream()
+        var allowId = service.findNamespaceAllowlist(null, 0, 100).allows().stream()
                 .filter(allow -> allow.namespace().equals(lookalike.getName()))
                 .findFirst()
                 .orElseThrow()
                 .id();
         service.removeAllow(allowId, admin);
         em.flush();
-        var afterRemove = service.findNamespacePairs(false, NameSquattingService.NamespaceSort.DOWNLOADS, 0, 100_000);
+        var afterRemove = service
+                .findNamespacePairs(false, NameSquattingService.NamespaceSort.DOWNLOADS, FIRST_PAIRS, 100_000);
 
         assertThat(targets(afterRemove)).contains(target);
     }
@@ -580,11 +589,57 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
         em.flush();
 
         assertThat(again.getSuccess()).startsWith("Already allowed");
-        assertThat(service.findNamespaceAllowlist(0, 100).allows())
+        assertThat(service.findNamespaceAllowlist(null, 0, 100).allows())
                 .filteredOn(allow -> allow.otherNamespace().equals(target))
                 .hasSize(1);
         assertThat(service.findAllowlist(0, 100).groups())
                 .noneMatch(group -> group.extension().namespace().equals(target));
+    }
+
+    @Test
+    void pagesTheNamespaceAllowlistWithoutSkippingAnyone() {
+        var expected = new ArrayList<String>();
+        for (var i = 0; i < 5; i++) {
+            var lookalike = persistNamespace(word() + "xy");
+            // Far ahead of any other allow, so these lead the list.
+            em.persist(
+                    namespaceAllow(lookalike, persistNamespace(word() + "xy"), LocalDateTime.of(3000 - i, 1, 1, 0, 0)));
+            expected.add(lookalike.getName());
+        }
+        em.flush();
+
+        var listed = new ArrayList<String>();
+        var hasMore = new ArrayList<Boolean>();
+        for (var page = 0; page < 3; page++) {
+            var allowlist = service.findNamespaceAllowlist(null, page, 2);
+            allowlist.allows().forEach(allow -> listed.add(allow.namespace()));
+            hasMore.add(allowlist.hasMore());
+        }
+
+        assertThat(listed.subList(0, 5)).containsExactlyElementsOf(expected);
+        assertThat(hasMore.subList(0, 2)).containsOnly(true);
+    }
+
+    @Test
+    void searchesEveryAllowedNamespacePairByEitherNameIgnoringCase() {
+        var word = word();
+        var lookalike = persistNamespace("q" + word);
+        var other = persistNamespace(word + "xy");
+        var unrelated = persistNamespace(word() + "xy");
+        em.persist(namespaceAllow(lookalike, other, LATE));
+        em.persist(namespaceAllow(unrelated, persistNamespace(word() + "xy"), LATE));
+        em.flush();
+
+        assertThat(service.findNamespaceAllowlist(word.substring(1, 6).toUpperCase(), 0, 100).allows())
+                .extracting(NameSquattingJson.NamespaceAllow::namespace)
+                .containsExactly(lookalike.getName());
+        assertThat(service.findNamespaceAllowlist(word + "X", 0, 100).allows())
+                .extracting(NameSquattingJson.NamespaceAllow::otherNamespace)
+                .containsExactly(other.getName());
+        // A wildcard is searched for as it is, not as a pattern matching every name.
+        assertThat(service.findNamespaceAllowlist("%", 0, 100).allows())
+                .extracting(NameSquattingJson.NamespaceAllow::namespace)
+                .doesNotContain(lookalike.getName(), unrelated.getName());
     }
 
     @Test
@@ -612,7 +667,20 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
     ) throws ErrorResultException {
         em.flush();
         nanos.addAndGet(NameSquattingService.NAMESPACE_PAIRS_TTL.toNanos());
-        return service.findNamespacePairs(popularOnly, sort, 0, 100_000);
+        return service.findNamespacePairs(popularOnly, sort, FIRST_PAIRS, 100_000);
+    }
+
+    private NameSimilarityAllow namespaceAllow(Namespace lookalike, Namespace other, LocalDateTime decidedAt) {
+        var allow = new NameSimilarityAllow();
+        allow.setNamespaceId(lookalike.getId());
+        allow.setOtherNamespaceId(other.getId());
+        allow.setField(NameSimilarityField.NAMESPACE);
+        allow.setSimilarity(0.5f);
+        allow.setLookalikeValue(lookalike.getName());
+        allow.setOtherValue(other.getName());
+        allow.setDecidedById(admin.getId());
+        allow.setDecidedAt(decidedAt);
+        return allow;
     }
 
     private NameSquattingJson.NamespacePair namespacePairOf(Namespace target, Namespace lookalike, boolean popularOnly)

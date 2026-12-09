@@ -18,6 +18,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { ExtensionRegistryService } from '../../../../../src/extension-registry-service';
 import type {
     NameSquattingNamespace,
+    NameSquattingNamespaceCursor,
     NameSquattingNamespacePair,
     NameSquattingNamespacePairs
 } from '../../../../../src/extension-registry-types';
@@ -45,8 +46,13 @@ const pair = (lookalike: string, overrides: Partial<NameSquattingNamespacePair> 
 
 const page = (
     pairs: NameSquattingNamespacePair[],
-    { offset = 0, hasMore = false, total = pairs.length, popularTotal = pairs.length } = {}
-): NameSquattingNamespacePairs => ({ pairs, total, popularTotal, offset, hasMore });
+    {
+        next = {} as NameSquattingNamespaceCursor,
+        hasMore = false,
+        total = pairs.length,
+        popularTotal = pairs.length
+    } = {}
+): NameSquattingNamespacePairs => ({ pairs, total, popularTotal, next, hasMore });
 
 // not named render*, so the testing-library naming rule does not treat the stub it returns as a render result
 const mountTab = (admin: Record<string, unknown>, route = '/?tab=namespaces', queryClient?: QueryClient) => {
@@ -73,7 +79,7 @@ describe('NamespacesTab', () => {
         expect(within(comparison).getByText('1 edit')).toBeInTheDocument();
         expect(within(comparison).getByText('Shared member')).toBeInTheDocument();
         expect(screen.getByText(/showing 1 of 1 pair with a popular target · 7 in all/i)).toBeInTheDocument();
-        expect(admin.getNameSquattingNamespacePairs).toHaveBeenCalledWith(expect.anything(), true, 'downloads', 0, 25);
+        expect(admin.getNameSquattingNamespacePairs).toHaveBeenCalledWith(expect.anything(), true, 'downloads', {}, 25);
     });
 
     // Showing all pairs is how quiet, long-term squatting on niche namespaces gets reviewed.
@@ -89,7 +95,7 @@ describe('NamespacesTab', () => {
                 expect.anything(),
                 false,
                 'downloads',
-                0,
+                {},
                 25
             )
         );
@@ -107,7 +113,7 @@ describe('NamespacesTab', () => {
                 expect.anything(),
                 true,
                 'newest',
-                0,
+                {},
                 25
             )
         );
@@ -120,7 +126,7 @@ describe('NamespacesTab', () => {
         );
 
         await screen.findByText('redhaat');
-        expect(admin.getNameSquattingNamespacePairs).toHaveBeenCalledWith(expect.anything(), false, 'newest', 0, 25);
+        expect(admin.getNameSquattingNamespacePairs).toHaveBeenCalledWith(expect.anything(), false, 'newest', {}, 25);
         expect(screen.getByRole('button', { name: 'All pairs' })).toHaveAttribute('aria-pressed', 'true');
         expect(screen.getByRole('button', { name: 'Newest look-alike first' })).toHaveAttribute('aria-pressed', 'true');
     });
@@ -134,13 +140,14 @@ describe('NamespacesTab', () => {
         expect(screen.getByText(/to see the other 3 pairs/i)).toBeInTheDocument();
     });
 
-    it('loads the next page from the offset after the pairs it has', async () => {
+    it('loads the next page from the cursor the server returned', async () => {
         const user = userEvent.setup();
+        const next = { afterTargetDownloads: 50_000, afterTarget: 'redhat', afterLookalike: 'red-hat' };
         const admin = mountTab({
             getNameSquattingNamespacePairs: vi
                 .fn()
-                .mockResolvedValueOnce(page([pair('redhaat'), pair('red-hat')], { hasMore: true, total: 3 }))
-                .mockResolvedValueOnce(page([pair('redhet')], { offset: 2, total: 3 }))
+                .mockResolvedValueOnce(page([pair('redhaat'), pair('red-hat')], { next, hasMore: true, total: 3 }))
+                .mockResolvedValueOnce(page([pair('redhet')], { total: 3 }))
         });
 
         await user.click(await screen.findByRole('button', { name: 'Load more pairs' }));
@@ -150,7 +157,7 @@ describe('NamespacesTab', () => {
             expect.anything(),
             true,
             'downloads',
-            2,
+            next,
             25
         );
     });
@@ -224,6 +231,25 @@ describe('NamespacesTab', () => {
         expect(admin.allowNameSquattingNamespaces).toHaveBeenCalledWith(
             expect.objectContaining({ namespace: 'redhet' })
         );
+    });
+
+    // Downloads can change which namespace is the target between two lookups of the server.
+    it('keeps a pair selected when a refresh turns it round', async () => {
+        const user = userEvent.setup();
+        mountTab({
+            getNameSquattingNamespacePairs: vi
+                .fn()
+                .mockResolvedValueOnce(page([pair('redhaat')]))
+                .mockResolvedValue(
+                    page([pair('redhat', { target: namespace('redhaat', 90_000), lookalike: namespace('redhat', 10) })])
+                )
+        });
+
+        await user.click(await screen.findByRole('checkbox', { name: 'Select redhaat and redhat' }));
+        await user.click(screen.getByRole('button', { name: 'Check again' }));
+
+        expect(await screen.findByRole('checkbox', { name: 'Select redhat and redhaat' })).toBeChecked();
+        expect(screen.getByText('1 pair selected')).toBeInTheDocument();
     });
 
     // Every poll would refetch each loaded page; a server lookup reads every namespace.

@@ -15,6 +15,7 @@ package org.eclipse.openvsx.admin;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -30,6 +31,8 @@ import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpStatus;
 
 import org.eclipse.openvsx.admin.NameSquattingService.NamespaceSort;
+import org.eclipse.openvsx.entities.NameSimilarityAllow;
+import org.eclipse.openvsx.entities.NameSimilarityField;
 import org.eclipse.openvsx.json.NameSquattingJson;
 import org.eclipse.openvsx.repositories.NameSimilarityAllowRepository;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository;
@@ -48,11 +51,17 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** The namespaces view when its lookup of every namespace pair times out. */
+/** The namespaces view while pairs are allowed between pages, or when its lookup times out. */
 @ExtendWith(MockitoExtension.class)
 class NameSquattingServiceNamespaceTest {
 
     private static final Duration PAIRS_TIMEOUT = Duration.ofSeconds(60);
+
+    private static final NameSquattingJson.NamespaceCursor FIRST = new NameSquattingJson.NamespaceCursor(
+            null,
+            null,
+            null,
+            null);
 
     @Mock
     NameSimilarityJooqRepository similarity;
@@ -97,6 +106,60 @@ class NameSquattingServiceNamespaceTest {
     }
 
     @Test
+    void resumesAfterTheLastPairListedWhenAnEarlierPairIsAllowedMeanwhile() throws ErrorResultException {
+        pairsAre(pair(1, "alpha", 3_000, null), pair(3, "bravo", 2_000, null), pair(5, "charlie", 1_000, null));
+        when(allows.findByField(NameSimilarityField.NAMESPACE))
+                .thenReturn(List.of())
+                .thenReturn(List.of(allowed(1)));
+
+        var first = service.findNamespacePairs(false, NamespaceSort.DOWNLOADS, FIRST, 1);
+        var second = service.findNamespacePairs(false, NamespaceSort.DOWNLOADS, first.next(), 1);
+
+        assertThat(targets(first)).containsExactly("alpha");
+        assertThat(targets(second)).containsExactly("bravo");
+        assertThat(second.total()).isEqualTo(2);
+    }
+
+    @Test
+    void pagesIntoTheLookalikesThatNeverPublished() throws ErrorResultException {
+        pairsAre(
+                pair(1, "alpha", 1_000, LocalDateTime.of(2026, 1, 1, 0, 0, 0, 123_000)),
+                pair(3, "bravo", 3_000, null),
+                pair(5, "charlie", 2_000, null));
+
+        var listed = new ArrayList<String>();
+        var hasMore = new ArrayList<Boolean>();
+        var cursor = FIRST;
+        for (var page = 0; page < 3; page++) {
+            var pairs = service.findNamespacePairs(false, NamespaceSort.NEWEST, cursor, 1);
+            listed.addAll(targets(pairs));
+            hasMore.add(pairs.hasMore());
+            cursor = pairs.next();
+        }
+
+        assertThat(listed).containsExactly("alpha", "bravo", "charlie");
+        assertThat(hasMore).containsExactly(true, true, false);
+    }
+
+    @Test
+    void refusesACursorNoPageEndedOn() {
+        assertStatus(
+                () -> service.findNamespacePairs(
+                        false,
+                        NamespaceSort.DOWNLOADS,
+                        new NameSquattingJson.NamespaceCursor(null, "alpha", null, null),
+                        1),
+                HttpStatus.BAD_REQUEST);
+        assertStatus(
+                () -> service.findNamespacePairs(
+                        false,
+                        NamespaceSort.NEWEST,
+                        new NameSquattingJson.NamespaceCursor(1L, "alpha", "alphas", "yesterday"),
+                        1),
+                HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
     void remembersALookupThatRanOutOfItsTimeoutBeforeTryingAgain() throws ErrorResultException {
         when(config.getNamespacePairsStatementTimeout()).thenReturn(PAIRS_TIMEOUT);
         when(namespaceSimilarity.findSimilarPairs(PAIRS_TIMEOUT))
@@ -107,19 +170,24 @@ class NameSquattingServiceNamespaceTest {
                 .thenReturn(List.of(pair(1, "alpha", 3_000, null)));
 
         assertStatus(
-                () -> service.findNamespacePairs(false, NamespaceSort.DOWNLOADS, 0, 1),
+                () -> service.findNamespacePairs(false, NamespaceSort.DOWNLOADS, FIRST, 1),
                 HttpStatus.SERVICE_UNAVAILABLE);
         nanos.addAndGet(NameSquattingService.NAMESPACE_PAIRS_RETRY_DELAY.dividedBy(2).toNanos());
         assertStatus(
-                () -> service.findNamespacePairs(false, NamespaceSort.DOWNLOADS, 0, 1),
+                () -> service.findNamespacePairs(false, NamespaceSort.DOWNLOADS, FIRST, 1),
                 HttpStatus.SERVICE_UNAVAILABLE);
         verify(namespaceSimilarity, times(1)).findSimilarPairs(PAIRS_TIMEOUT);
 
         nanos.addAndGet(NameSquattingService.NAMESPACE_PAIRS_RETRY_DELAY.toNanos());
-        var pairs = service.findNamespacePairs(false, NamespaceSort.DOWNLOADS, 0, 1);
+        var pairs = service.findNamespacePairs(false, NamespaceSort.DOWNLOADS, FIRST, 1);
 
         assertThat(targets(pairs)).containsExactly("alpha");
         verify(namespaceSimilarity, times(2)).findSimilarPairs(PAIRS_TIMEOUT);
+    }
+
+    private void pairsAre(Pair... pairs) {
+        when(config.getNamespacePairsStatementTimeout()).thenReturn(PAIRS_TIMEOUT);
+        when(namespaceSimilarity.findSimilarPairs(PAIRS_TIMEOUT)).thenReturn(List.of(pairs));
     }
 
     /** A target with the downloads, and a look-alike of it with none, first published when given. */
@@ -131,6 +199,14 @@ class NameSquattingServiceNamespaceTest {
                 0.5f,
                 false,
                 false);
+    }
+
+    private static NameSimilarityAllow allowed(long targetId) {
+        var allow = new NameSimilarityAllow();
+        allow.setNamespaceId(targetId + 1);
+        allow.setOtherNamespaceId(targetId);
+        allow.setField(NameSimilarityField.NAMESPACE);
+        return allow;
     }
 
     private static List<String> targets(NameSquattingJson.NamespacePairs pairs) {

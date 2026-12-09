@@ -210,6 +210,11 @@ public class NameSquattingAPI {
         content = @Content()
     )
     @ApiResponse(
+        responseCode = "400",
+        description = "The cursor did not come from a previous page",
+        content = @Content()
+    )
+    @ApiResponse(
         responseCode = "200",
         description = "A page of pairs",
         content = @Content(
@@ -227,9 +232,18 @@ public class NameSquattingAPI {
                 description = "downloads: the most downloaded target first; newest: the look-alike that published first most recently first"
             )
             @Pattern(regexp = "downloads|newest", message = "parameter must be downloads or newest") String sort,
-            @RequestParam(defaultValue = "0")
-            @Parameter(description = "How many pairs to skip, 0 for the first page")
-            @Min(value = 0, message = "parameter must not be negative") int offset,
+            @RequestParam(required = false)
+            @Parameter(description = "The next.afterTargetDownloads of the previous page, absent for the first")
+            @Nullable Long afterTargetDownloads,
+            @RequestParam(required = false)
+            @Parameter(description = "The next.afterTarget of the previous page, absent for the first")
+            @Nullable String afterTarget,
+            @RequestParam(required = false)
+            @Parameter(description = "The next.afterLookalike of the previous page, absent for the first")
+            @Nullable String afterLookalike,
+            @RequestParam(required = false)
+            @Parameter(description = "The next.afterLookalikeFirstPublished of the previous page, when it has one")
+            @Nullable String afterLookalikeFirstPublished,
             @RequestParam(defaultValue = "25")
             @Parameter(description = "How many pairs to return")
             @Min(value = 1, message = "parameter must be positive")
@@ -237,8 +251,13 @@ public class NameSquattingAPI {
     ) {
         admins.checkPermission(Permission.MANAGE_EXTENSIONS);
         var order = sort.equals("newest") ? NamespaceSort.NEWEST : NamespaceSort.DOWNLOADS;
+        var cursor = new NameSquattingJson.NamespaceCursor(
+                afterTargetDownloads,
+                afterTarget,
+                afterLookalike,
+                afterLookalikeFirstPublished);
         try {
-            return ResponseEntity.ok(nameSquatting.findNamespacePairs(popularOnly, order, offset, size));
+            return ResponseEntity.ok(nameSquatting.findNamespacePairs(popularOnly, order, cursor, size));
         } catch (ErrorResultException exc) {
             throw toResponseStatus(exc);
         }
@@ -291,6 +310,9 @@ public class NameSquattingAPI {
         )
     )
     public ResponseEntity<NameSquattingJson.NamespaceAllowlist> getNamespaceAllowlist(
+            @RequestParam(required = false)
+            @Parameter(description = "Only the pairs either of whose names contains this, ignoring case")
+            @Nullable String search,
             @RequestParam(defaultValue = "0")
             @Parameter(description = "The page, 0 for the first")
             @Min(value = 0, message = "parameter must not be negative") int page,
@@ -300,7 +322,7 @@ public class NameSquattingAPI {
             @Max(value = 100, message = "parameter must not be larger than 100") int size
     ) {
         admins.checkPermission(Permission.MANAGE_EXTENSIONS);
-        return ResponseEntity.ok(nameSquatting.findNamespaceAllowlist(page, size));
+        return ResponseEntity.ok(nameSquatting.findNamespaceAllowlist(search, page, size));
     }
 
     private static ResponseStatusException toResponseStatus(ErrorResultException exc) {

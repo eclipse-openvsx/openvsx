@@ -15,6 +15,7 @@ package org.eclipse.openvsx.admin;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -562,22 +563,25 @@ public class NameSquattingService {
      * {@code popular-namespace-ratio} times the look-alike's.
      * <p>
      * The pairs come from a lookup reused for {@link #NAMESPACE_PAIRS_TTL}, but the allowlist is read on
-     * every call, so a pair allowed or no longer allowed shows the change on the next page.
+     * every call, so a pair allowed or no longer allowed shows the change on the next page. Pages resume
+     * after the position of the last pair listed, so pairs allowed or gone since do not shift the rest.
      *
      * @param popularOnly whether to leave out the pairs that do not count as popular; the totals of the
      *                    result count both
      * @param sort        the order of the pairs, ties broken by target and then look-alike name
-     * @param offset      how many pairs of that order to skip
+     * @param cursor      the {@code next} of the previous page, empty for the first
      * @param size        the most pairs to return
      * @throws ErrorResultException with 503 when the lookup ran out of its statement timeout, now or within
-     *                              {@link #NAMESPACE_PAIRS_RETRY_DELAY}
+     *                              {@link #NAMESPACE_PAIRS_RETRY_DELAY}, or with 400 for a cursor no page
+     *                              ended on
      */
     public NameSquattingJson.NamespacePairs findNamespacePairs(
             boolean popularOnly,
             NamespaceSort sort,
-            int offset,
+            NameSquattingJson.NamespaceCursor cursor,
             int size
     ) throws ErrorResultException {
+        var after = positionAfter(cursor);
         var lookup = namespacePairs.get(Boolean.TRUE, key -> lookUpNamespacePairs());
         if (lookup.timedOut()) {
             throw new ErrorResultException(
@@ -597,19 +601,20 @@ public class NameSquattingService {
                 .map(this::orient)
                 .toList();
         var popular = (int) shown.stream().filter(OrientedPair::popular).count();
+        var order = sort == NamespaceSort.NEWEST ? NEWEST_LOOKALIKE_FIRST : MOST_DOWNLOADED_FIRST;
         var page = shown.stream()
                 .filter(pair -> !popularOnly || pair.popular())
-                .sorted(sort == NamespaceSort.NEWEST ? NEWEST_LOOKALIKE_FIRST : MOST_DOWNLOADED_FIRST)
-                .skip(offset)
+                .filter(pair -> after == null || order.compare(pair.position(), after) > 0)
+                .sorted(Comparator.comparing(OrientedPair::position, order))
                 .limit(size + 1L)
-                .map(NameSquattingService::toJson)
                 .toList();
         var hasMore = page.size() > size;
+        var listed = hasMore ? page.subList(0, size) : page;
         return new NameSquattingJson.NamespacePairs(
-                hasMore ? page.subList(0, size) : page,
+                listed.stream().map(NameSquattingService::toJson).toList(),
                 shown.size(),
                 popular,
-                offset,
+                listed.isEmpty() ? cursor : toCursor(listed.getLast().position()),
                 hasMore);
     }
 
@@ -624,6 +629,46 @@ public class NameSquattingService {
             }
             return new NamespacePairsLookup(List.of(), true);
         }
+    }
+
+    /**
+     * The position the cursor names, {@code null} for the first page.
+     *
+     * @throws ErrorResultException with 400 when the cursor did not come from a previous page
+     */
+    private static @Nullable Position positionAfter(NameSquattingJson.NamespaceCursor cursor)
+            throws ErrorResultException {
+        if (cursor.afterTargetDownloads() == null && cursor.afterTarget() == null && cursor.afterLookalike() == null
+                && cursor.afterLookalikeFirstPublished() == null) {
+            return null;
+        }
+        var invalid = new ErrorResultException(
+                "afterTargetDownloads, afterTarget, afterLookalike and afterLookalikeFirstPublished must come from"
+                        + " a previous page.",
+                HttpStatus.BAD_REQUEST);
+        if (cursor.afterTargetDownloads() == null || cursor.afterTarget() == null || cursor.afterLookalike() == null) {
+            throw invalid;
+        }
+        try {
+            var firstPublished = cursor.afterLookalikeFirstPublished() == null
+                    ? null
+                    : LocalDateTime.parse(cursor.afterLookalikeFirstPublished());
+            return new Position(
+                    cursor.afterTargetDownloads(),
+                    cursor.afterTarget(),
+                    cursor.afterLookalike(),
+                    firstPublished);
+        } catch (DateTimeParseException exc) {
+            throw invalid;
+        }
+    }
+
+    private static NameSquattingJson.NamespaceCursor toCursor(Position position) {
+        return new NameSquattingJson.NamespaceCursor(
+                position.targetDownloads(),
+                position.target(),
+                position.lookalike(),
+                position.lookalikeFirstPublished() == null ? null : position.lookalikeFirstPublished().toString());
     }
 
     /**
@@ -679,18 +724,15 @@ public class NameSquattingService {
      * The allowed pairs of namespaces, the most recently allowed first, under the names they had when
      * allowed. Unlike the extension allowlist they are not grouped: each pair is one entry.
      *
-     * @param page the page, from 0
-     * @param size the most pairs per page; one more is fetched to tell whether another page follows
+     * @param search only the pairs either of whose names contains it, ignoring case; every pair when blank
+     * @param page   the page, from 0
+     * @param size   the most pairs per page
      */
     @Transactional
-    public NameSquattingJson.NamespaceAllowlist findNamespaceAllowlist(int page, int size) {
-        // One more than asked tells whether there is a next page.
-        var found = allows.findByFieldOrderByDecidedAtDescIdDesc(
-                NameSimilarityField.NAMESPACE,
-                PageRequest.of(page, size + 1));
-        var hasMore = found.size() > size;
+    public NameSquattingJson.NamespaceAllowlist findNamespaceAllowlist(@Nullable String search, int page, int size) {
+        var found = allows.findNamespaceAllows(likePattern(search), PageRequest.of(page, size));
         var deciders = new HashMap<Long, @Nullable String>();
-        var json = (hasMore ? found.subList(0, size) : found).stream()
+        var json = found.getContent().stream()
                 .map(
                         allow -> new NameSquattingJson.NamespaceAllow(
                                 allow.getId(),
@@ -701,7 +743,20 @@ public class NameSquattingService {
                                 decidedBy(allow, deciders),
                                 TimeUtil.toUTCString(allow.getDecidedAt())))
                 .toList();
-        return new NameSquattingJson.NamespaceAllowlist(json, page, hasMore);
+        return new NameSquattingJson.NamespaceAllowlist(json, page, found.hasNext());
+    }
+
+    /** The lowercased search as a LIKE pattern escaped with {@code !}, matching every value when blank. */
+    private static String likePattern(@Nullable String search) {
+        if (search == null || search.isBlank()) {
+            return "%";
+        }
+        var escaped = search.strip()
+                .toLowerCase(Locale.ROOT)
+                .replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_");
+        return "%" + escaped + "%";
     }
 
     /**
@@ -715,6 +770,18 @@ public class NameSquattingService {
             NamespaceSimilarityJooqRepository.Side lookalike,
             NamespaceSimilarityJooqRepository.Pair pair,
             boolean popular
+    ) {
+        Position position() {
+            return new Position(target.downloads(), target.name(), lookalike.name(), lookalike.firstPublished());
+        }
+    }
+
+    /** What a namespace pair is sorted by, and so where a page of them ends. */
+    private record Position(
+            long targetDownloads,
+            String target,
+            String lookalike,
+            @Nullable LocalDateTime lookalikeFirstPublished
     ) {}
 
     /** Every namespace pair, unless looking them up ran out of its statement timeout. */
@@ -768,19 +835,19 @@ public class NameSquattingService {
             .thenComparingLong(NamespaceSimilarityJooqRepository.Side::id);
 
     /** {@link NamespaceSort#DOWNLOADS}: the most downloaded target first, then by names ignoring case. */
-    private static final Comparator<OrientedPair> MOST_DOWNLOADED_FIRST = Comparator
-            .comparingLong((OrientedPair pair) -> pair.target().downloads())
+    private static final Comparator<Position> MOST_DOWNLOADED_FIRST = Comparator
+            .comparingLong(Position::targetDownloads)
             .reversed()
-            .thenComparing(pair -> pair.target().name().toLowerCase(Locale.ROOT))
-            .thenComparing(pair -> pair.lookalike().name().toLowerCase(Locale.ROOT));
+            .thenComparing(position -> position.target().toLowerCase(Locale.ROOT))
+            .thenComparing(position -> position.lookalike().toLowerCase(Locale.ROOT));
 
     /**
      * {@link NamespaceSort#NEWEST}: the look-alike whose first active extension was published most recently
      * first, look-alikes without one last, then as {@link #MOST_DOWNLOADED_FIRST}.
      */
-    private static final Comparator<OrientedPair> NEWEST_LOOKALIKE_FIRST = Comparator
+    private static final Comparator<Position> NEWEST_LOOKALIKE_FIRST = Comparator
             .comparing(
-                    (OrientedPair pair) -> pair.lookalike().firstPublished(),
+                    Position::lookalikeFirstPublished,
                     Comparator.nullsLast(Comparator.<LocalDateTime>reverseOrder()))
             .thenComparing(MOST_DOWNLOADED_FIRST);
 

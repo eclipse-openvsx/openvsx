@@ -60,10 +60,16 @@ public interface NameSimilarityAllowRepository extends Repository<NameSimilarity
     Optional<NameSimilarityAllow> findNamespacePair(@Param("first") long first, @Param("second") long second);
 
     /**
-     * A page of the allows of the field, the most recently allowed first; the id breaks ties so pages
-     * neither repeat nor skip an allow.
+     * A page of the allows of namespaces either of whose names, lowercased, is like the pattern escaped with
+     * {@code !}; the most recently allowed first, the id breaking ties so pages neither repeat nor skip one.
      */
-    List<NameSimilarityAllow> findByFieldOrderByDecidedAtDescIdDesc(NameSimilarityField field, Pageable pageable);
+    @Query("""
+            SELECT a FROM NameSimilarityAllow a
+            WHERE a.field = org.eclipse.openvsx.entities.NameSimilarityField.NAMESPACE
+              AND (LOWER(a.lookalikeValue) LIKE :pattern ESCAPE '!' OR LOWER(a.otherValue) LIKE :pattern ESCAPE '!')
+            ORDER BY a.decidedAt DESC, a.id DESC
+            """)
+    Slice<NameSimilarityAllow> findNamespaceAllows(@Param("pattern") String pattern, Pageable pageable);
 
     /**
      * Every allow of the field, in no particular order. Meant for {@link NameSimilarityField#NAMESPACE},

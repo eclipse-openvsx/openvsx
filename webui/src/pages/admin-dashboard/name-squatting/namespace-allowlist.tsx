@@ -11,7 +11,7 @@
  * SPDX-License-Identifier: EPL-2.0
  *****************************************************************************/
 
-import { FC, useMemo, useState } from 'react';
+import { FC, useState } from 'react';
 import {
     Alert,
     Box,
@@ -32,6 +32,7 @@ import {
 } from '@mui/material';
 import type { NameSquattingNamespaceAllow } from '../../../extension-registry-types';
 import { Timestamp } from '../../../components/timestamp';
+import { useDebouncedCallback } from '../../../hooks/use-debounced-callback';
 import { handleError } from '../../../utils';
 import { SearchField } from './name-squatting-controls';
 import { pluralize } from './name-squatting-model';
@@ -119,6 +120,8 @@ const AllowRow: FC<{ allow: NameSquattingNamespaceAllow; onRemove: () => void }>
 /** The allowed pairs of namespaces, one row each, under the names they had when allowed. */
 export const NamespaceAllowlist: FC = () => {
     const [query, setQuery] = useState('');
+    const [search, setSearch] = useState('');
+    const debouncedSetSearch = useDebouncedCallback(setSearch);
     const [removeTarget, setRemoveTarget] = useState<NameSquattingNamespaceAllow>();
 
     const {
@@ -130,17 +133,7 @@ export const NamespaceAllowlist: FC = () => {
         isFetchingNextPage,
         fetchNextPage,
         refetch
-    } = useNameSquattingNamespaceAllowlist();
-
-    const visible = useMemo(() => {
-        const needle = query.trim().toLowerCase();
-        return (allows ?? []).filter(
-            allow =>
-                needle.length === 0 ||
-                allow.namespace.toLowerCase().includes(needle) ||
-                allow.otherNamespace.toLowerCase().includes(needle)
-        );
-    }, [allows, query]);
+    } = useNameSquattingNamespaceAllowlist(search);
 
     const renderAllows = () => {
         if (isPending) {
@@ -150,13 +143,11 @@ export const NamespaceAllowlist: FC = () => {
                 </Box>
             );
         }
-        if (visible.length === 0) {
+        if (!allows || allows.length === 0) {
             return (
                 <Paper variant='outlined' sx={{ p: 3 }}>
                     <Typography variant='h6' component='h3'>
-                        {(allows?.length ?? 0) > 0
-                            ? 'No allowed namespaces match this filter'
-                            : 'No allowed namespaces yet'}
+                        {search ? 'No allowed namespaces match this search' : 'No allowed namespaces yet'}
                     </Typography>
                     <Typography color='text.secondary'>
                         When you allow a pair on the Namespaces tab, the pair is listed here so you can remove it later.
@@ -178,7 +169,7 @@ export const NamespaceAllowlist: FC = () => {
                             </TableRow>
                         </TableHead>
                         <TableBody>
-                            {visible.map(allow => (
+                            {allows.map(allow => (
                                 <AllowRow key={allow.id} allow={allow} onRemove={() => setRemoveTarget(allow)} />
                             ))}
                         </TableBody>
@@ -193,7 +184,10 @@ export const NamespaceAllowlist: FC = () => {
             <Toolbar>
                 <SearchField
                     value={query}
-                    onChange={setQuery}
+                    onChange={value => {
+                        setQuery(value);
+                        debouncedSetSearch(value.trim());
+                    }}
                     placeholder='Search namespace'
                     label='Search allowed namespaces'
                 />
@@ -213,9 +207,9 @@ export const NamespaceAllowlist: FC = () => {
                     {handleError(error)}
                 </Alert>
             )}
-            {!isPending && visible.length > 0 && (
+            {allows && allows.length > 0 && (
                 <Typography variant='body2' color='text.secondary' sx={{ mb: 2 }}>
-                    {pluralize(visible.length, 'allowed pair')}
+                    {pluralize(allows.length, 'allowed pair')}
                     {hasNextPage && ' so far'}
                 </Typography>
             )}

@@ -8,7 +8,7 @@ This change log covers only the frontend library (webui) of Open VSX.
 
 - Add an Install menu next to Download on extension detail pages that opens the extension in Antigravity, Cursor, Kiro, Positron, VS Code Insiders, VSCodium or Windsurf, listed alphabetically (#363)
 - A Name Squatting admin page to review look-alike extensions and allow pairs; `ExtensionRegistryService.admin` gains `getNameSquattingCollisions`, `getNameSquattingAllowlist`, `allowNameSquattingPair` and `removeNameSquattingAllow` ([#2437](https://github.com/eclipse-openvsx/openvsx/pull/2437))
-- A Namespaces tab on the Name Squatting page lists namespaces whose names differ by a typo or only in separators, popular targets first with the option to review every pair, to allow the selected pairs; the Allowlist tab lists allowed namespace pairs too. `ExtensionRegistryService.admin` gains `getNameSquattingNamespacePairs`, `getNameSquattingNamespaceAllowlist` and `allowNameSquattingNamespaces` (#2447)
+- A Namespaces tab on the Name Squatting page lists namespaces whose names differ by a typo or only in separators, popular targets first with the option to review every pair, and the Allowlist tab searches allowed namespace pairs too; the Namespaces and Collisions tabs allow the selected pairs together. `ExtensionRegistryService.admin` gains `getNameSquattingNamespacePairs`, `getNameSquattingNamespaceAllowlist` and `allowNameSquattingNamespaces` ([#2447](https://github.com/eclipse-openvsx/openvsx/pull/2447))
 
 ### Fixed
 

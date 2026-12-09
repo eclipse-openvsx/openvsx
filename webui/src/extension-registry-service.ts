@@ -49,6 +49,7 @@ import {
     NameSquattingCursor,
     NameSquattingNamespaceAllowlist,
     NameSquattingNamespaceAllowRequest,
+    NameSquattingNamespaceCursor,
     NameSquattingNamespacePairs,
     NameSquattingNamespaceSort,
     LogPageableList,
@@ -690,11 +691,13 @@ export interface AdminService {
         signal: AbortSignal,
         popularOnly: boolean,
         sort: NameSquattingNamespaceSort,
-        offset: number,
+        cursor: NameSquattingNamespaceCursor,
         size: number
     ): Promise<Readonly<NameSquattingNamespacePairs>>;
+    /** Only the pairs either of whose names contains `search`, ignoring case; every pair when it is empty. */
     getNameSquattingNamespaceAllowlist(
         signal: AbortSignal,
+        search: string,
         page: number,
         size: number
     ): Promise<Readonly<NameSquattingNamespaceAllowlist>>;
@@ -1298,26 +1301,29 @@ export class AdminServiceImpl implements AdminService {
         signal: AbortSignal,
         popularOnly: boolean,
         sort: NameSquattingNamespaceSort,
-        offset: number,
+        cursor: NameSquattingNamespaceCursor,
         size: number
     ): Promise<Readonly<NameSquattingNamespacePairs>> {
+        // addQuery leaves out the fields the cursor does not have
+        const query = [
+            { key: 'popularOnly', value: String(popularOnly) },
+            { key: 'sort', value: sort },
+            { key: 'afterTargetDownloads', value: cursor.afterTargetDownloads },
+            { key: 'afterTarget', value: cursor.afterTarget },
+            { key: 'afterLookalike', value: cursor.afterLookalike },
+            { key: 'afterLookalikeFirstPublished', value: cursor.afterLookalikeFirstPublished },
+            { key: 'size', value: size }
+        ];
         return sendRequest({
             signal,
             credentials: true,
-            endpoint: createAbsoluteURL(
-                [this.registry.serverUrl, 'admin', 'name-squatting', 'namespaces'],
-                [
-                    { key: 'popularOnly', value: String(popularOnly) },
-                    { key: 'sort', value: sort },
-                    { key: 'offset', value: offset },
-                    { key: 'size', value: size }
-                ]
-            )
+            endpoint: createAbsoluteURL([this.registry.serverUrl, 'admin', 'name-squatting', 'namespaces'], query)
         });
     }
 
     async getNameSquattingNamespaceAllowlist(
         signal: AbortSignal,
+        search: string,
         page: number,
         size: number
     ): Promise<Readonly<NameSquattingNamespaceAllowlist>> {
@@ -1327,6 +1333,7 @@ export class AdminServiceImpl implements AdminService {
             endpoint: createAbsoluteURL(
                 [this.registry.serverUrl, 'admin', 'name-squatting', 'namespaces', 'allowlist'],
                 [
+                    { key: 'search', value: search || undefined },
                     { key: 'page', value: page },
                     { key: 'size', value: size }
                 ]

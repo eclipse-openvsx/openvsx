@@ -25,7 +25,7 @@ const service = () =>
             getNameSquattingAllowlist: vi.fn().mockResolvedValue({ groups: [], page: 0, hasMore: false }),
             getNameSquattingNamespacePairs: vi
                 .fn()
-                .mockResolvedValue({ pairs: [], total: 0, popularTotal: 0, offset: 0, hasMore: false })
+                .mockResolvedValue({ pairs: [], total: 0, popularTotal: 0, next: {}, hasMore: false })
         }
     }) as unknown as ExtensionRegistryService;
 
