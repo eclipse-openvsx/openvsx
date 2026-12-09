@@ -56,7 +56,7 @@ const AppLayoutContent: FunctionComponent<AppLayoutProps> = props => {
     const legacyFooterHeight = typeof footer === 'object' && 'content' in footer ? footer.props?.footerHeight : 0;
 
     const navigate = useNavigate();
-    const { pathname } = useLocation();
+    const location = useLocation();
     const { search } = useSearch();
     const [isBannerOpen, setIsBannerOpen] = useState(false);
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -125,8 +125,8 @@ const AppLayoutContent: FunctionComponent<AppLayoutProps> = props => {
                     // Only the fixed legacy footer needs clearance; the in-flow footer's gap lives on <PageContainer>.
                     pb: legacyFooterHeight ? `${legacyFooterHeight + 24}px` : 0
                 }}>
-                {/* Keeps the navbar and footer when a page throws while rendering; navigating away retries. */}
-                <ErrorBoundary resetKey={pathname}>
+                {/* Keeps the navbar and footer when a page throws while rendering; any navigation retries. */}
+                <ErrorBoundary resetKey={location.key}>
                     <Suspense fallback={null}>
                         <Routes>
                             <Route path={ExtensionListRoutes.MAIN} element={<HomePage />} />
