@@ -205,7 +205,8 @@ public class NameSquattingAPI {
     )
     @ApiResponse(
         responseCode = "503",
-        description = "The lookup ran longer than ovsx.scanning.name-similarity.statement-timeout and was stopped",
+        description = "The lookup ran longer than ovsx.scanning.name-similarity.namespace-pairs-statement-timeout and "
+                + "was stopped, now or in the last 5 minutes",
         content = @Content()
     )
     @ApiResponse(

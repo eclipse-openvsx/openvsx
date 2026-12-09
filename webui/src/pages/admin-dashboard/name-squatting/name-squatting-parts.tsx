@@ -11,7 +11,7 @@
  * SPDX-License-Identifier: EPL-2.0
  *****************************************************************************/
 
-import { FC } from 'react';
+import { FC, ReactNode } from 'react';
 import { Alert, Box, Button, Chip, Link } from '@mui/material';
 import { alpha, styled } from '@mui/material/styles';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -196,8 +196,22 @@ export const GroupedPairs: FC<{ pairs: { first: string; second: string }[]; labe
 /** The server answers 503 when a lookup ran past its statement timeout and was stopped. */
 const isTimeout = (error: unknown): boolean => (error as Partial<ErrorResponse> | null)?.status === 503;
 
-/** A failed lookup, with a retry; a 503 is the statement timeout, which a retry may well get past. */
-export const LoadError: FC<{ error: unknown; onRetry: () => void }> = ({ error, onRetry }) => (
+const STATEMENT_TIMEOUT_HINT = (
+    <>
+        Try again; if this keeps happening, raise <code>ovsx.scanning.name-similarity.statement-timeout</code> in the
+        server configuration.
+    </>
+);
+
+/**
+ * A failed lookup, with a retry. A 503 is a statement timeout, which a retry may well get past; `timeoutHint`
+ * says what to do about one where the scanner's timeout is not the one that ran out.
+ */
+export const LoadError: FC<{ error: unknown; onRetry: () => void; timeoutHint?: ReactNode }> = ({
+    error,
+    onRetry,
+    timeoutHint = STATEMENT_TIMEOUT_HINT
+}) => (
     <Alert
         severity='error'
         sx={{ mb: 2 }}
@@ -208,9 +222,7 @@ export const LoadError: FC<{ error: unknown; onRetry: () => void }> = ({ error, 
         }>
         {isTimeout(error) ? (
             <>
-                <strong>The check took too long and was stopped.</strong> Nothing was changed. Try again; if this keeps
-                happening, raise <code>ovsx.scanning.name-similarity.statement-timeout</code> in the server
-                configuration.
+                <strong>The check took too long and was stopped.</strong> Nothing was changed. {timeoutHint}
             </>
         ) : (
             handleError(error)

@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicLong;
 
 import jakarta.persistence.EntityManager;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -41,11 +42,14 @@ import org.eclipse.openvsx.entities.Namespace;
 import org.eclipse.openvsx.entities.ScanStatus;
 import org.eclipse.openvsx.entities.UserData;
 import org.eclipse.openvsx.json.NameSquattingJson;
+import org.eclipse.openvsx.repositories.NameSimilarityAllowRepository;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository;
+import org.eclipse.openvsx.repositories.NamespaceSimilarityJooqRepository;
 import org.eclipse.openvsx.repositories.RepositoryService;
 import org.eclipse.openvsx.scanning.NameSimilarityCheckConfig;
 import org.eclipse.openvsx.scanning.NameSimilarityCheckScanner;
 import org.eclipse.openvsx.util.ErrorResultException;
+import org.eclipse.openvsx.util.LogService;
 import org.eclipse.openvsx.util.TargetPlatform;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -71,10 +75,16 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
     EntityManager em;
 
     @Autowired
-    NameSquattingService service;
+    NameSimilarityJooqRepository similarity;
 
     @Autowired
-    NameSimilarityJooqRepository similarity;
+    NamespaceSimilarityJooqRepository namespaceSimilarity;
+
+    @Autowired
+    NameSimilarityAllowRepository allows;
+
+    @Autowired
+    NameSimilarityCheckScanner scanner;
 
     @Autowired
     NameSimilarityCheckConfig check;
@@ -82,10 +92,28 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
     @Autowired
     RepositoryService repositories;
 
+    @Autowired
+    LogService logs;
+
+    /** The clock the namespace pairs expire by; moved on so a lookup sees the namespaces a test persisted. */
+    private final AtomicLong nanos = new AtomicLong();
+
+    private NameSquattingService service;
+
     private UserData admin;
 
     @BeforeEach
-    void persistAdmin() {
+    void setUp() {
+        service = new NameSquattingService(
+                similarity,
+                namespaceSimilarity,
+                allows,
+                scanner,
+                check,
+                repositories,
+                logs,
+                em,
+                nanos::get);
         admin = new UserData();
         admin.setLoginName("name-squatting-admin-" + UUID.randomUUID());
         admin.setProvider("github");
@@ -583,7 +611,7 @@ class NameSquattingServiceTest extends AbstractPostgresContainerTest {
             NameSquattingService.NamespaceSort sort
     ) throws ErrorResultException {
         em.flush();
-        service.forgetNamespacePairs();
+        nanos.addAndGet(NameSquattingService.NAMESPACE_PAIRS_TTL.toNanos());
         return service.findNamespacePairs(popularOnly, sort, 0, 100_000);
     }
 

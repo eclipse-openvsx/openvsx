@@ -56,6 +56,14 @@ const SORT_LABELS: Record<NameSquattingNamespaceSort, string> = {
 const TARGETS_PARAM = 'targets';
 const SORT_PARAM = 'sort';
 
+// The server answers a timed-out lookup from memory for a few minutes, so an immediate retry fails again.
+const TIMEOUT_HINT = (
+    <>
+        The server checks again after a few minutes; if this keeps happening, raise{' '}
+        <code>ovsx.scanning.name-similarity.namespace-pairs-statement-timeout</code> in the server configuration.
+    </>
+);
+
 const NamespaceCell: FC<{ namespace: NameSquattingNamespace }> = ({ namespace }) => (
     <Box sx={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <NamespaceIdentity name={namespace.name} />
@@ -260,7 +268,9 @@ export const NamespacesTab: FC = () => {
                     updatedAt={dataUpdatedAt}
                 />
             </Toolbar>
-            {error && !isFetchNextPageError && <LoadError error={error} onRetry={() => refetch()} />}
+            {error && !isFetchNextPageError && (
+                <LoadError error={error} onRetry={() => refetch()} timeoutHint={TIMEOUT_HINT} />
+            )}
             {data && data.pairs.length > 0 && (
                 <Typography variant='body2' color='text.secondary' sx={{ mb: 2 }}>
                     Showing {data.pairs.length} of {pluralize(shownTotal ?? 0, 'pair')}
@@ -276,7 +286,9 @@ export const NamespacesTab: FC = () => {
                 />
             )}
             {renderPairs()}
-            {error && isFetchNextPageError && <LoadError error={error} onRetry={() => fetchNextPage()} />}
+            {error && isFetchNextPageError && (
+                <LoadError error={error} onRetry={() => fetchNextPage()} timeoutHint={TIMEOUT_HINT} />
+            )}
             {hasNextPage && !isFetchNextPageError && (
                 <Button
                     fullWidth

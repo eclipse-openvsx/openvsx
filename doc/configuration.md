@@ -946,7 +946,15 @@ Most matches looked up per field and name, which bounds the work a very generic 
 | Default       | `10s`
 | Compatibility | Since 1.5.0
 
-How long one lookup may run before the database cancels it, for the scanner and the dashboard alike. A cancelled lookup fails the scan, which holds up activation only when `required` is set; a cancelled dashboard lookup answers 503 and suggests raising this value. A dashboard page stops looking up new candidates once half this time has passed and stops regrouping the look-alikes it found once all of it has passed; lookups already running can still finish, so a page can take somewhat longer than this. The next page continues where it stopped. Must be positive.
+How long one lookup may run before the database cancels it, for the scanner and the dashboard alike. A cancelled lookup fails the scan, which holds up activation only when `required` is set; a cancelled dashboard lookup answers 503 and suggests raising this value. A dashboard page stops looking up new candidates once half this time has passed and stops regrouping the look-alikes it found once all of it has passed; lookups already running can still finish, so a page can take somewhat longer than this. The next page continues where it stopped. The namespaces view has its own `namespace-pairs-statement-timeout`. Must be positive.
+
+| Property      | `ovsx.scanning.name-similarity.namespace-pairs-statement-timeout`
+|---------------|------------------------------------------------------------------
+| Type          | duration
+| Default       | `60s`
+| Compatibility | Since 1.5.0
+
+How long the dashboard's namespaces view may look up the pairs of namespaces with similar names before the database cancels it. The lookup reads every namespace, and each server reuses its result for a minute. A cancelled lookup answers 503 and is not tried again for five minutes, so an admin retrying does not start another one each time. Must be positive.
 
 | Property      | `ovsx.scanning.name-similarity.popular-namespace-downloads`
 |---------------|------------------------------------------------------------

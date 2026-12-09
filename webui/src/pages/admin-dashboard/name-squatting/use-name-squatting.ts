@@ -14,6 +14,7 @@
 import { useContext } from 'react';
 import { InfiniteData, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { MainContext } from '../../../context';
+import type { ExtensionRegistryService } from '../../../extension-registry-service';
 import { isNotFound } from '../../../server-request';
 import type {
     NameSquattingAllowlist,
@@ -36,19 +37,15 @@ export const COLLISIONS_BATCH_SIZE = 25;
 export const ALLOWLIST_PAGE_SIZE = 25;
 export const NAMESPACE_PAIRS_PAGE_SIZE = 25;
 
-/**
- * How often the live lists look the names up again while the page is visible. The server keeps its
- * namespace pairs for a minute, so polling faster would only read the same copy.
- */
-export const REFRESH_INTERVAL_MS = 60_000;
-
 export const nameSquattingKeys = {
     all: ['admin', 'name-squatting'] as const,
     collisions: () => [...nameSquattingKeys.all, 'collisions'] as const,
     allowlist: () => [...nameSquattingKeys.all, 'allowlist'] as const,
+    /** Both views of the Namespaces tab and the namespace allowlist, which no allow of extensions changes. */
+    allNamespaces: () => [...nameSquattingKeys.all, 'namespaces'] as const,
     namespaces: (view: NamespacePairsView) =>
-        [...nameSquattingKeys.all, 'namespaces', view.popularOnly, view.sort] as const,
-    namespaceAllowlist: () => [...nameSquattingKeys.all, 'namespaces', 'allowlist'] as const
+        [...nameSquattingKeys.allNamespaces(), view.popularOnly, view.sort] as const,
+    namespaceAllowlist: () => [...nameSquattingKeys.allNamespaces(), 'allowlist'] as const
 };
 
 export interface NamespacePairsView {
@@ -149,8 +146,7 @@ export const useNameSquattingCollisions = () => {
         initialPageParam: {} as NameSquattingCursor,
         getNextPageParam: lastPage => (lastPage.hasMore ? lastPage.next : undefined),
         select: mergeCollisionPages,
-        retry: false,
-        refetchInterval: REFRESH_INTERVAL_MS
+        retry: false
     });
 };
 
@@ -209,8 +205,7 @@ export const useNameSquattingNamespacePairs = (view: NamespacePairsView) => {
         initialPageParam: 0,
         getNextPageParam: lastPage => (lastPage.hasMore ? lastPage.offset + lastPage.pairs.length : undefined),
         select: mergeNamespacePairPages,
-        retry: false,
-        refetchInterval: REFRESH_INTERVAL_MS
+        retry: false
     });
 };
 
@@ -229,8 +224,8 @@ export const useNameSquattingNamespaceAllowlist = () => {
 };
 
 /**
- * Allows pairs of namespaces one after another. Both views of the Namespaces tab and the allowlist change,
- * so every name squatting query is refreshed, however far it got.
+ * Allows pairs of namespaces one after another, then refreshes the namespace lists however far it got. No
+ * collision changes, so those loaded stay as they are rather than each being looked up again.
  */
 export const useAllowNameSquattingNamespaces = () => {
     const { service } = useContext(MainContext);
@@ -241,7 +236,7 @@ export const useAllowNameSquattingNamespaces = () => {
                 await service.admin.allowNameSquattingNamespaces(request);
             }
         },
-        onSettled: () => queryClient.invalidateQueries({ queryKey: nameSquattingKeys.all })
+        onSettled: () => queryClient.invalidateQueries({ queryKey: nameSquattingKeys.allNamespaces() })
     });
 };
 
@@ -273,26 +268,36 @@ export const useAllowNameSquattingPairs = () => {
     });
 };
 
-/**
- * Removes allows one after another; like allowing, refreshes both lists however far it got. An allow
- * already gone counts as removed, so retrying after a partial failure reaches the rest.
- */
+/** An allow already gone counts as removed, so retrying after a partial failure reaches the rest. */
+const removeAllows = async (service: ExtensionRegistryService, ids: number[]) => {
+    for (const id of ids) {
+        try {
+            await service.admin.removeNameSquattingAllow(id);
+        } catch (error) {
+            if (!isNotFound(error)) {
+                throw error;
+            }
+        }
+    }
+};
+
+/** Removes allows of extensions one after another; like allowing, refreshes both lists however far it got. */
 export const useRemoveNameSquattingAllows = () => {
     const { service } = useContext(MainContext);
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: async (ids: number[]) => {
-            for (const id of ids) {
-                try {
-                    await service.admin.removeNameSquattingAllow(id);
-                } catch (error) {
-                    if (!isNotFound(error)) {
-                        throw error;
-                    }
-                }
-            }
-        },
+        mutationFn: (ids: number[]) => removeAllows(service, ids),
         onSettled: () => queryClient.invalidateQueries({ queryKey: nameSquattingKeys.all })
+    });
+};
+
+/** Removes an allow of namespaces, refreshing only the namespace lists, as allowing does. */
+export const useRemoveNameSquattingNamespaceAllow = () => {
+    const { service } = useContext(MainContext);
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (id: number) => removeAllows(service, [id]),
+        onSettled: () => queryClient.invalidateQueries({ queryKey: nameSquattingKeys.allNamespaces() })
     });
 };
 

@@ -79,6 +79,23 @@ describe('CollisionsTab', () => {
         await waitFor(() => expect(admin.getNameSquattingCollisions).toHaveBeenCalledTimes(2));
     });
 
+    // Every poll would look the candidates of each loaded batch up again on the server.
+    it('looks the names up again only when asked', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            const admin = mountTab({
+                getNameSquattingCollisions: vi.fn().mockResolvedValue(page([lookalike('pyth0n', 'python', true)]))
+            });
+            await screen.findByText('pyth0n.python');
+
+            await vi.advanceTimersByTimeAsync(5 * 60_000);
+
+            expect(admin.getNameSquattingCollisions).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('explains a lookup stopped by the statement timeout', async () => {
         mountTab({
             getNameSquattingCollisions: vi.fn().mockRejectedValue({ error: 'timed out', status: 503 })

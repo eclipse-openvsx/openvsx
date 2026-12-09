@@ -14,10 +14,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient } from '@tanstack/react-query';
 import { ExtensionRegistryService } from '../../../../../src/extension-registry-service';
-import type { NameSquattingAllow, NameSquattingExtension } from '../../../../../src/extension-registry-types';
+import type {
+    NameSquattingAllow,
+    NameSquattingExtension,
+    NameSquattingNamespaceAllow
+} from '../../../../../src/extension-registry-types';
 import { AllowlistTab } from '../../../../../src/pages/admin-dashboard/name-squatting/allowlist-tab';
-import { renderWithProviders } from '../../../support/test-providers';
+import { nameSquattingKeys } from '../../../../../src/pages/admin-dashboard/name-squatting/use-name-squatting';
+import { createTestQueryClient, renderWithProviders } from '../../../support/test-providers';
 
 const ext = (namespace: string, name: string): NameSquattingExtension => ({
     namespace,
@@ -41,13 +47,24 @@ const allow = (id: number, other: string, renamed = false): NameSquattingAllow =
     decidedAt: '2026-10-01T00:00:00Z'
 });
 
-const mountTab = (admin: Record<string, unknown>, route = '/') => {
+const mountTab = (admin: Record<string, unknown>, route = '/', queryClient?: QueryClient) => {
     renderWithProviders(<AllowlistTab />, {
         route,
+        queryClient,
         mainContext: { service: { admin } as unknown as ExtensionRegistryService }
     });
     return admin;
 };
+
+const namespaceAllow = (id: number, namespace: string, otherNamespace: string): NameSquattingNamespaceAllow => ({
+    id,
+    namespace,
+    otherNamespace,
+    similarity: 0.5,
+    reason: 'Same organization',
+    decidedBy: 'a.rivera',
+    decidedAt: '2026-10-01T00:00:00Z'
+});
 
 const allowlist = {
     groups: [
@@ -137,27 +154,27 @@ describe('AllowlistTab', () => {
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     });
 
+    // No allow of namespaces changes the extension lists, whose loaded pages would each be looked up again.
     it('lists the allowed namespace pairs once namespaces are picked, and removes the one asked', async () => {
         const user = userEvent.setup();
-        const admin = mountTab({
-            getNameSquattingAllowlist: vi.fn().mockResolvedValue(allowlist),
-            getNameSquattingNamespaceAllowlist: vi.fn().mockResolvedValue({
-                allows: [
-                    {
-                        id: 7,
-                        namespace: 'redhaat',
-                        otherNamespace: 'redhat',
-                        similarity: 0.5,
-                        reason: 'Same organization',
-                        decidedBy: 'a.rivera',
-                        decidedAt: '2026-10-01T00:00:00Z'
-                    }
-                ],
-                page: 0,
-                hasMore: false
-            }),
-            removeNameSquattingAllow: vi.fn().mockResolvedValue({ success: 'ok' })
+        const queryClient = createTestQueryClient();
+        queryClient.setQueryData(nameSquattingKeys.collisions(), {
+            pages: [{ groups: [], next: {}, hasMore: false }],
+            pageParams: [{}]
         });
+        const admin = mountTab(
+            {
+                getNameSquattingAllowlist: vi.fn().mockResolvedValue(allowlist),
+                getNameSquattingNamespaceAllowlist: vi.fn().mockResolvedValue({
+                    allows: [namespaceAllow(7, 'redhaat', 'redhat')],
+                    page: 0,
+                    hasMore: false
+                }),
+                removeNameSquattingAllow: vi.fn().mockResolvedValue({ success: 'ok' })
+            },
+            '/',
+            queryClient
+        );
         await screen.findByText('snippets-co.react-snippets');
 
         await user.click(screen.getByRole('button', { name: 'Namespaces' }));
@@ -167,6 +184,8 @@ describe('AllowlistTab', () => {
 
         await waitFor(() => expect(admin.removeNameSquattingAllow).toHaveBeenCalledWith(7));
         await waitFor(() => expect(admin.getNameSquattingNamespaceAllowlist).toHaveBeenCalledTimes(2));
+        expect(queryClient.getQueryState(nameSquattingKeys.collisions())?.isInvalidated).toBe(false);
+        expect(queryClient.getQueryState(nameSquattingKeys.allowlist())?.isInvalidated).toBe(false);
     });
 
     it('opens the namespace allowlist its link names', async () => {

@@ -30,9 +30,12 @@ import java.util.stream.Collectors;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Expiry;
+import com.github.benmanes.caffeine.cache.Ticker;
 import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -82,6 +85,12 @@ public class NameSquattingService {
      */
     static final Duration NAMESPACE_PAIRS_TTL = Duration.ofMinutes(1);
 
+    /**
+     * How long a lookup of the namespace pairs that ran out of its statement timeout keeps answering 503, so
+     * retries do not each start another one that runs as long.
+     */
+    static final Duration NAMESPACE_PAIRS_RETRY_DELAY = Duration.ofMinutes(5);
+
     /** How the namespaces view orders its pairs. */
     public enum NamespaceSort {
         /** The pairs whose target has the most downloads first. */
@@ -111,12 +120,9 @@ public class NameSquattingService {
      * Every namespace pair, allowed or not, under a single constant key. Local to this instance, so each
      * server looks the pairs up for itself; allows are filtered out per request instead.
      */
-    private final Cache<Boolean, List<NamespaceSimilarityJooqRepository.Pair>> namespacePairs = Caffeine
-            .newBuilder()
-            .expireAfterWrite(NAMESPACE_PAIRS_TTL)
-            .maximumSize(1)
-            .build();
+    private final Cache<Boolean, NamespacePairsLookup> namespacePairs;
 
+    @Autowired
     public NameSquattingService(
             NameSimilarityJooqRepository similarity,
             NamespaceSimilarityJooqRepository namespaceSimilarity,
@@ -127,6 +133,30 @@ public class NameSquattingService {
             LogService logs,
             EntityManager entityManager
     ) {
+        this(
+                similarity,
+                namespaceSimilarity,
+                allows,
+                check,
+                config,
+                repositories,
+                logs,
+                entityManager,
+                Ticker.systemTicker());
+    }
+
+    /** @param ticker the clock the namespace pairs expire by */
+    NameSquattingService(
+            NameSimilarityJooqRepository similarity,
+            NamespaceSimilarityJooqRepository namespaceSimilarity,
+            NameSimilarityAllowRepository allows,
+            NameSimilarityCheckScanner check,
+            NameSimilarityCheckConfig config,
+            RepositoryService repositories,
+            LogService logs,
+            EntityManager entityManager,
+            Ticker ticker
+    ) {
         this.similarity = similarity;
         this.namespaceSimilarity = namespaceSimilarity;
         this.allows = allows;
@@ -135,6 +165,15 @@ public class NameSquattingService {
         this.repositories = repositories;
         this.logs = logs;
         this.entityManager = entityManager;
+        this.namespacePairs = Caffeine.newBuilder()
+                .ticker(ticker)
+                .expireAfter(
+                        Expiry.creating(
+                                (Boolean key, NamespacePairsLookup lookup) -> lookup.timedOut()
+                                        ? NAMESPACE_PAIRS_RETRY_DELAY
+                                        : NAMESPACE_PAIRS_TTL))
+                .maximumSize(1)
+                .build();
     }
 
     /**
@@ -530,7 +569,8 @@ public class NameSquattingService {
      * @param sort        the order of the pairs, ties broken by target and then look-alike name
      * @param offset      how many pairs of that order to skip
      * @param size        the most pairs to return
-     * @throws ErrorResultException with 503 when the lookup ran out of its statement timeout
+     * @throws ErrorResultException with 503 when the lookup ran out of its statement timeout, now or within
+     *                              {@link #NAMESPACE_PAIRS_RETRY_DELAY}
      */
     public NameSquattingJson.NamespacePairs findNamespacePairs(
             boolean popularOnly,
@@ -538,25 +578,21 @@ public class NameSquattingService {
             int offset,
             int size
     ) throws ErrorResultException {
-        List<NamespaceSimilarityJooqRepository.Pair> pairs;
-        try {
-            pairs = namespacePairs.get(
-                    Boolean.TRUE,
-                    key -> namespaceSimilarity.findSimilarPairs(check.getStatementTimeout()));
-        } catch (RuntimeException exc) {
-            if (!isStatementTimeout(exc)) {
-                throw exc;
-            }
+        var lookup = namespacePairs.get(Boolean.TRUE, key -> lookUpNamespacePairs());
+        if (lookup.timedOut()) {
             throw new ErrorResultException(
-                    "Looking up namespace pairs took longer than " + check.getStatementTimeout().toSeconds()
-                            + " s and was stopped. Try again, or raise ovsx.scanning.name-similarity.statement-timeout.",
+                    "Looking up namespace pairs took longer than "
+                            + config.getNamespacePairsStatementTimeout().toSeconds()
+                            + " s and was stopped. It is tried again " + NAMESPACE_PAIRS_RETRY_DELAY.toMinutes()
+                            + " minutes later; if it keeps happening, raise"
+                            + " ovsx.scanning.name-similarity.namespace-pairs-statement-timeout.",
                     HttpStatus.SERVICE_UNAVAILABLE);
         }
 
         var allowed = allows.findByField(NameSimilarityField.NAMESPACE).stream()
                 .map(allow -> pairKey(allow.getNamespaceId(), allow.getOtherNamespaceId()))
                 .collect(Collectors.toSet());
-        var shown = pairs.stream()
+        var shown = lookup.pairs().stream()
                 .filter(pair -> !allowed.contains(pairKey(pair.first().id(), pair.second().id())))
                 .map(this::orient)
                 .toList();
@@ -577,12 +613,17 @@ public class NameSquattingService {
                 hasMore);
     }
 
-    /**
-     * Forget the namespace pairs, so the next page looks them up again rather than waiting out
-     * {@link #NAMESPACE_PAIRS_TTL}. For tests that change namespaces between pages.
-     */
-    void forgetNamespacePairs() {
-        namespacePairs.invalidateAll();
+    /** Every namespace pair, or a lookup that ran out of its statement timeout. */
+    private NamespacePairsLookup lookUpNamespacePairs() {
+        try {
+            return new NamespacePairsLookup(
+                    namespaceSimilarity.findSimilarPairs(config.getNamespacePairsStatementTimeout()));
+        } catch (RuntimeException exc) {
+            if (!isStatementTimeout(exc)) {
+                throw exc;
+            }
+            return new NamespacePairsLookup(List.of(), true);
+        }
     }
 
     /**
@@ -675,6 +716,13 @@ public class NameSquattingService {
             NamespaceSimilarityJooqRepository.Pair pair,
             boolean popular
     ) {}
+
+    /** Every namespace pair, unless looking them up ran out of its statement timeout. */
+    private record NamespacePairsLookup(List<NamespaceSimilarityJooqRepository.Pair> pairs, boolean timedOut) {
+        NamespacePairsLookup(List<NamespaceSimilarityJooqRepository.Pair> pairs) {
+            this(pairs, false);
+        }
+    }
 
     /** Pick out the target of the pair by {@link #TARGET_FIRST} and tell whether it counts as popular. */
     private OrientedPair orient(NamespaceSimilarityJooqRepository.Pair pair) {

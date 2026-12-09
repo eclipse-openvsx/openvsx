@@ -42,6 +42,7 @@ class NameSimilarityCheckConfigTest {
             assertThat(config.getMinFuzzyLength()).isEqualTo(4);
             assertThat(config.getMaxMatches()).isEqualTo(10);
             assertThat(config.getStatementTimeout()).isEqualTo(Duration.ofSeconds(10));
+            assertThat(config.getNamespacePairsStatementTimeout()).isEqualTo(Duration.ofSeconds(60));
             assertThat(config.getPopularNamespaceDownloads()).isEqualTo(10_000);
             assertThat(config.getPopularNamespaceRatio()).isEqualTo(10);
         });
@@ -58,6 +59,7 @@ class NameSimilarityCheckConfigTest {
                 "ovsx.scanning.name-similarity.min-fuzzy-length=3",
                 "ovsx.scanning.name-similarity.max-matches=5",
                 "ovsx.scanning.name-similarity.statement-timeout=2s",
+                "ovsx.scanning.name-similarity.namespace-pairs-statement-timeout=3m",
                 "ovsx.scanning.name-similarity.popular-namespace-downloads=0",
                 "ovsx.scanning.name-similarity.popular-namespace-ratio=2.5")
                 .run(context -> {
@@ -70,6 +72,7 @@ class NameSimilarityCheckConfigTest {
                     assertThat(config.getMinFuzzyLength()).isEqualTo(3);
                     assertThat(config.getMaxMatches()).isEqualTo(5);
                     assertThat(config.getStatementTimeout()).isEqualTo(Duration.ofSeconds(2));
+                    assertThat(config.getNamespacePairsStatementTimeout()).isEqualTo(Duration.ofMinutes(3));
                     assertThat(config.getPopularNamespaceDownloads()).isZero();
                     assertThat(config.getPopularNamespaceRatio()).isEqualTo(2.5);
                 });
@@ -84,6 +87,7 @@ class NameSimilarityCheckConfigTest {
             "ovsx.scanning.name-similarity.min-fuzzy-length=0",
             "ovsx.scanning.name-similarity.max-matches=0",
             "ovsx.scanning.name-similarity.statement-timeout=0s",
+            "ovsx.scanning.name-similarity.namespace-pairs-statement-timeout=0s",
             "ovsx.scanning.name-similarity.popular-namespace-downloads=-1",
             "ovsx.scanning.name-similarity.popular-namespace-ratio=0.5",
             "ovsx.scanning.name-similarity.popular-namespace-ratio=NaN"

@@ -37,7 +37,7 @@ import { SearchField } from './name-squatting-controls';
 import { pluralize } from './name-squatting-model';
 import { ColumnWidths, NamespaceIdentity, SimilarityChip, ValuePair } from './name-squatting-parts';
 import { GroupCard, GroupTable, Toolbar } from './name-squatting-styles';
-import { useNameSquattingNamespaceAllowlist, useRemoveNameSquattingAllows } from './use-name-squatting';
+import { useNameSquattingNamespaceAllowlist, useRemoveNameSquattingNamespaceAllow } from './use-name-squatting';
 
 const COLUMN_WIDTHS = ['auto', '12rem', '24%', '7rem'];
 
@@ -45,11 +45,11 @@ const RemoveNamespaceAllowDialog: FC<{ allow: NameSquattingNamespaceAllow; onClo
     allow,
     onClose
 }) => {
-    const { mutateAsync: removeAllows, isPending: removing, error } = useRemoveNameSquattingAllows();
+    const { mutateAsync: removeAllow, isPending: removing, error } = useRemoveNameSquattingNamespaceAllow();
 
     const handleConfirm = async () => {
         try {
-            await removeAllows([allow.id]);
+            await removeAllow(allow.id);
             onClose();
         } catch {
             // shown from the mutation's error below

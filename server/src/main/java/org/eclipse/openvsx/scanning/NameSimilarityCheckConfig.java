@@ -40,6 +40,7 @@ import org.springframework.context.annotation.Configuration;
  *       min-fuzzy-length: 4         # shorter names only match exactly, default: 4
  *       max-matches: 10             # matches looked up per field and name, default: 10
  *       statement-timeout: 10s      # cancels a lookup that runs longer, default: 10s
+ *       namespace-pairs-statement-timeout: 60s # the same for the namespaces view, default: 60s
  *       popular-namespace-downloads: 10000 # see below, default: 10000
  *       popular-namespace-ratio: 10        # see below, default: 10
  * </pre>
@@ -124,6 +125,16 @@ public class NameSimilarityCheckConfig {
     private Duration statementTimeout;
 
     /**
+     * How long the dashboard's lookup of every namespace pair may run before the database cancels it. It
+     * reads every namespace, so it needs longer than a lookup of one name.
+     * <p>
+     * Property: {@code ovsx.scanning.name-similarity.namespace-pairs-statement-timeout}
+     * Default: {@code 60s}
+     */
+    @Value("${ovsx.scanning.name-similarity.namespace-pairs-statement-timeout:60s}")
+    private Duration namespacePairsStatementTimeout;
+
+    /**
      * Downloads of its active extensions from which the namespace of a pair counts as a popular target, so
      * the dashboard's default namespaces view shows the pair. Must not be negative.
      * <p>
@@ -158,6 +169,12 @@ public class NameSimilarityCheckConfig {
         if (statementTimeout == null || statementTimeout.isNegative() || statementTimeout.isZero()) {
             throw new IllegalStateException(
                     "ovsx.scanning.name-similarity.statement-timeout must be positive: " + statementTimeout);
+        }
+        if (namespacePairsStatementTimeout == null || namespacePairsStatementTimeout.isNegative()
+                || namespacePairsStatementTimeout.isZero()) {
+            throw new IllegalStateException(
+                    "ovsx.scanning.name-similarity.namespace-pairs-statement-timeout must be positive: "
+                            + namespacePairsStatementTimeout);
         }
         if (popularNamespaceDownloads < 0) {
             throw new IllegalStateException(
@@ -208,6 +225,10 @@ public class NameSimilarityCheckConfig {
 
     public Duration getStatementTimeout() {
         return statementTimeout;
+    }
+
+    public Duration getNamespacePairsStatementTimeout() {
+        return namespacePairsStatementTimeout;
     }
 
     public long getPopularNamespaceDownloads() {

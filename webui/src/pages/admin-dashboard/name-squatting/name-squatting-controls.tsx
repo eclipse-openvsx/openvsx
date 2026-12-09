@@ -64,9 +64,8 @@ export const SearchField: FC<{
 );
 
 /**
- * How long ago the list was looked up, counted in seconds under a minute: the lists refresh every minute,
- * so the shared formatter's "now" would be all it ever said. Ticks on its own, since the list only
- * re-renders when it refreshes.
+ * How long ago the list was looked up, counted in seconds under a minute, where the shared formatter would
+ * only say "now". Ticks on its own, since the list only re-renders when it refreshes.
  */
 const UpdatedAgo: FC<{ updatedAt: number }> = ({ updatedAt }) => {
     const [now, setNow] = useState(Date.now);
@@ -84,8 +83,8 @@ const UpdatedAgo: FC<{ updatedAt: number }> = ({ updatedAt }) => {
 };
 
 /**
- * When the list was last looked up, and a button to look it up again now. The list also refreshes itself,
- * so the spinner shows for those refreshes too.
+ * When the list was last looked up, and a button to look it up again now. The spinner shows for any refresh,
+ * such as the one after an allow.
  */
 export const RefreshControl: FC<{
     onClick: () => void;

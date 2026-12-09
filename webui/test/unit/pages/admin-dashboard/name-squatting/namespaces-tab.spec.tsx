@@ -14,6 +14,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient } from '@tanstack/react-query';
 import { ExtensionRegistryService } from '../../../../../src/extension-registry-service';
 import type {
     NameSquattingNamespace,
@@ -21,7 +22,8 @@ import type {
     NameSquattingNamespacePairs
 } from '../../../../../src/extension-registry-types';
 import { NamespacesTab } from '../../../../../src/pages/admin-dashboard/name-squatting/namespaces-tab';
-import { renderWithProviders } from '../../../support/test-providers';
+import { nameSquattingKeys } from '../../../../../src/pages/admin-dashboard/name-squatting/use-name-squatting';
+import { createTestQueryClient, renderWithProviders } from '../../../support/test-providers';
 
 const namespace = (name: string, downloads: number): NameSquattingNamespace => ({
     name,
@@ -47,9 +49,10 @@ const page = (
 ): NameSquattingNamespacePairs => ({ pairs, total, popularTotal, offset, hasMore });
 
 // not named render*, so the testing-library naming rule does not treat the stub it returns as a render result
-const mountTab = (admin: Record<string, unknown>, route = '/?tab=namespaces') => {
+const mountTab = (admin: Record<string, unknown>, route = '/?tab=namespaces', queryClient?: QueryClient) => {
     renderWithProviders(<NamespacesTab />, {
         route,
+        queryClient,
         mainContext: { service: { admin } as unknown as ExtensionRegistryService }
     });
     return admin;
@@ -152,10 +155,11 @@ describe('NamespacesTab', () => {
         );
     });
 
-    it('explains a lookup stopped by the statement timeout', async () => {
+    it('explains a lookup stopped by its statement timeout', async () => {
         mountTab({ getNameSquattingNamespacePairs: vi.fn().mockRejectedValue({ error: 'timed out', status: 503 }) });
 
         expect(await screen.findByText(/the check took too long and was stopped/i)).toBeInTheDocument();
+        expect(screen.getByText('ovsx.scanning.name-similarity.namespace-pairs-statement-timeout')).toBeInTheDocument();
     });
 
     // The server stores the look-alike first; the allowlist reads the pair that way round.
@@ -180,6 +184,30 @@ describe('NamespacesTab', () => {
         await waitFor(() => expect(admin.getNameSquattingNamespacePairs).toHaveBeenCalledTimes(2));
     });
 
+    // Every loaded collisions page would look all its candidates up again, for nothing a namespace allow changes.
+    it('leaves the loaded collisions as they are when it allows a pair', async () => {
+        const user = userEvent.setup();
+        const queryClient = createTestQueryClient();
+        queryClient.setQueryData(nameSquattingKeys.collisions(), {
+            pages: [{ groups: [], next: {}, hasMore: false }],
+            pageParams: [{}]
+        });
+        const admin = mountTab(
+            {
+                getNameSquattingNamespacePairs: vi.fn().mockResolvedValue(page([pair('redhaat')])),
+                allowNameSquattingNamespaces: vi.fn().mockResolvedValue({ success: 'ok' })
+            },
+            '/?tab=namespaces',
+            queryClient
+        );
+
+        await user.click(await screen.findByRole('button', { name: 'Allow redhaat' }));
+        await user.click(screen.getByRole('button', { name: 'Allow pair' }));
+
+        await waitFor(() => expect(admin.getNameSquattingNamespacePairs).toHaveBeenCalledTimes(2));
+        expect(queryClient.getQueryState(nameSquattingKeys.collisions())?.isInvalidated).toBe(false);
+    });
+
     it('allows every selected pair', async () => {
         const user = userEvent.setup();
         const admin = mountTab({
@@ -196,5 +224,22 @@ describe('NamespacesTab', () => {
         expect(admin.allowNameSquattingNamespaces).toHaveBeenCalledWith(
             expect.objectContaining({ namespace: 'redhet' })
         );
+    });
+
+    // Every poll would refetch each loaded page; a server lookup reads every namespace.
+    it('looks the pairs up again only when asked', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            const admin = mountTab({
+                getNameSquattingNamespacePairs: vi.fn().mockResolvedValue(page([pair('redhaat')]))
+            });
+            await screen.findByText('redhaat');
+
+            await vi.advanceTimersByTimeAsync(5 * 60_000);
+
+            expect(admin.getNameSquattingNamespacePairs).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
