@@ -22,7 +22,7 @@ const Home = () => <div>home</div>;
 
 // not named render*, so the testing-library naming rule does not treat the service stub it returns
 // as a render result
-const mountApp = (banner?: PageSettings['elements']['banner']) => {
+const mountApp = (banner?: PageSettings['elements']['banner'], home: PageSettings['elements']['home'] = Home) => {
     const service = {
         getUser: vi.fn().mockRejectedValue({ error: 'Not logged in.', status: 200 }),
         getRegistryVersion: vi.fn().mockResolvedValue({ version: '1.0.0' }),
@@ -35,7 +35,7 @@ const mountApp = (banner?: PageSettings['elements']['banner']) => {
     } as unknown as ExtensionRegistryService;
     const pageSettings = {
         pageTitle: 'test',
-        elements: { home: Home, banner },
+        elements: { home, banner },
         urls: { extensionDefaultIcon: '', namespaceAccessInfo: '' }
     } as PageSettings;
 
@@ -56,5 +56,17 @@ describe('AppLayout banner', () => {
         expect(await screen.findByText('From page settings')).toBeInTheDocument();
         await waitFor(() => expect(service.getUser).toHaveBeenCalled());
         expect(service.getSiteSettings).not.toHaveBeenCalled();
+    });
+});
+
+describe('AppLayout render errors', () => {
+    it('keeps the layout and shows the error when a page throws while rendering', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        mountApp(undefined, () => {
+            throw new Error('readme parser failed');
+        });
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('readme parser failed');
+        expect(await screen.findByText('Configured by an admin')).toBeVisible();
     });
 });
