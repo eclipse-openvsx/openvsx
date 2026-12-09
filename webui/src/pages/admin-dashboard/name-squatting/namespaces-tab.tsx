@@ -182,17 +182,21 @@ export const NamespacesTab: FC = () => {
                 </Box>
             );
         }
-        if (!data || data.pairs.length === 0) {
+        // A first lookup that failed found nothing either way; the error above says so.
+        if (!data) {
+            return null;
+        }
+        if (data.pairs.length === 0) {
             return (
                 <Paper variant='outlined' sx={{ p: 3 }}>
                     <Typography variant='h6' component='h3'>
-                        {popularOnly && (data?.total ?? 0) > 0
+                        {popularOnly && data.total > 0
                             ? 'No pairs with a popular target'
                             : 'No similar namespace names found'}
                     </Typography>
                     <Typography color='text.secondary'>
-                        {popularOnly && (data?.total ?? 0) > 0
-                            ? `Switch to "All pairs" to see the other ${pluralize(data?.total ?? 0, 'pair')}.`
+                        {popularOnly && data.total > 0
+                            ? `Switch to "All pairs" to see the other ${pluralize(data.total, 'pair')}.`
                             : 'Pairs you have allowed are not shown here; you can review them on the Allowlist tab.'}
                     </Typography>
                 </Paper>

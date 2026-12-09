@@ -237,4 +237,16 @@ describe('AllowlistTab', () => {
 
         expect(await screen.findByText('No allowed namespaces match this search')).toBeInTheDocument();
     });
+
+    it('does not report an allowlist that failed to load as empty', async () => {
+        mountTab(
+            {
+                getNameSquattingNamespaceAllowlist: vi.fn().mockRejectedValue({ error: 'Server error', status: 500 })
+            },
+            '/?tab=allowlist&kind=namespaces'
+        );
+
+        expect(await screen.findByText(/server error/i)).toBeInTheDocument();
+        expect(screen.queryByText('No allowed namespaces yet')).not.toBeInTheDocument();
+    });
 });

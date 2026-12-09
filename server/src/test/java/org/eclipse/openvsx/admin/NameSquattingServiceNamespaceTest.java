@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
 import jakarta.persistence.EntityManager;
@@ -33,6 +34,8 @@ import org.springframework.http.HttpStatus;
 import org.eclipse.openvsx.admin.NameSquattingService.NamespaceSort;
 import org.eclipse.openvsx.entities.NameSimilarityAllow;
 import org.eclipse.openvsx.entities.NameSimilarityField;
+import org.eclipse.openvsx.entities.Namespace;
+import org.eclipse.openvsx.entities.UserData;
 import org.eclipse.openvsx.json.NameSquattingJson;
 import org.eclipse.openvsx.repositories.NameSimilarityAllowRepository;
 import org.eclipse.openvsx.repositories.NameSimilarityJooqRepository;
@@ -47,11 +50,13 @@ import org.eclipse.openvsx.util.LogService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** The namespaces view while pairs are allowed between pages, or when its lookup times out. */
+/** The namespaces view while pairs are allowed between pages, a lookup times out, or two admins allow at once. */
 @ExtendWith(MockitoExtension.class)
 class NameSquattingServiceNamespaceTest {
 
@@ -185,6 +190,23 @@ class NameSquattingServiceNamespaceTest {
         verify(namespaceSimilarity, times(2)).findSimilarPairs(PAIRS_TIMEOUT);
     }
 
+    @Test
+    void reportsANamespacePairAnotherAdminAllowedMeanwhileAsAlreadyAllowed() throws ErrorResultException {
+        when(repositories.findNamespace("redhaat")).thenReturn(namespace(1, "redhaat"));
+        when(repositories.findNamespace("redhat")).thenReturn(namespace(2, "redhat"));
+        when(allows.findNamespacePair(1, 2)).thenReturn(Optional.empty());
+        when(namespaceSimilarity.compare("redhaat", "redhat"))
+                .thenReturn(new NamespaceSimilarityJooqRepository.Comparison(1, 0.5f, false, true));
+        when(similarity.insertAllow(any())).thenReturn(false);
+
+        var result = service.allowNamespaces(
+                new NameSquattingJson.NamespaceAllowRequest("redhaat", "redhat", null),
+                new UserData());
+
+        assertThat(result.getSuccess()).startsWith("Already allowed");
+        verify(logs, never()).logAction(any(), any());
+    }
+
     private void pairsAre(Pair... pairs) {
         when(config.getNamespacePairsStatementTimeout()).thenReturn(PAIRS_TIMEOUT);
         when(namespaceSimilarity.findSimilarPairs(PAIRS_TIMEOUT)).thenReturn(List.of(pairs));
@@ -207,6 +229,13 @@ class NameSquattingServiceNamespaceTest {
         allow.setOtherNamespaceId(targetId);
         allow.setField(NameSimilarityField.NAMESPACE);
         return allow;
+    }
+
+    private static Namespace namespace(long id, String name) {
+        var namespace = new Namespace();
+        namespace.setId(id);
+        namespace.setName(name);
+        return namespace;
     }
 
     private static List<String> targets(NameSquattingJson.NamespacePairs pairs) {

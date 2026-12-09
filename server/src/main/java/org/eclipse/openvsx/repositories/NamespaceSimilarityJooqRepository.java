@@ -44,10 +44,10 @@ import static org.eclipse.openvsx.repositories.NameSimilarityJooqRepository.trig
 public class NamespaceSimilarityJooqRepository {
 
     /**
-     * Trigram similarity a pair needs before its edit distance is computed, low enough to lose no pair
-     * within the allowed edits: it only spares the edit distance of every pair of namespaces.
+     * Trigram similarity a pair needs before its edit distance is computed: two edits in a nine-character
+     * name, the shortest allowed two, leave it 4/16. Names repeating trigrams, like aaaaaaaaa, can fall below.
      */
-    static final float PREFILTER_THRESHOLD = 0.3f;
+    static final float PREFILTER_THRESHOLD = 0.25f;
 
     /** Names up to this long only match by {@link #separatorOnly}: one edit is too much of them. */
     static final int EXACT_MAX_LENGTH = 4;

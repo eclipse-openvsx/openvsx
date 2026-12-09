@@ -162,11 +162,12 @@ describe('NamespacesTab', () => {
         );
     });
 
-    it('explains a lookup stopped by its statement timeout', async () => {
+    it('explains a lookup stopped by its statement timeout without claiming nothing was found', async () => {
         mountTab({ getNameSquattingNamespacePairs: vi.fn().mockRejectedValue({ error: 'timed out', status: 503 }) });
 
         expect(await screen.findByText(/the check took too long and was stopped/i)).toBeInTheDocument();
         expect(screen.getByText('ovsx.scanning.name-similarity.namespace-pairs-statement-timeout')).toBeInTheDocument();
+        expect(screen.queryByText('No similar namespace names found')).not.toBeInTheDocument();
     });
 
     // The server stores the look-alike first; the allowlist reads the pair that way round.

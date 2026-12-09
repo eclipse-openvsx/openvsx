@@ -13,13 +13,16 @@
 package org.eclipse.openvsx.entities;
 
 /**
- * The name of an extension that two extensions are compared on when looking for name squatting.
+ * The name two extensions, or two namespaces, are compared on when looking for name squatting.
  */
 public enum NameSimilarityField {
     /** The extension name, compared case-insensitively. */
     NAME,
     /** The display name of an active version, compared ignoring case and surrounding whitespace. */
     DISPLAY_NAME,
-    /** The namespace name, compared case-insensitively. Only ever reported alongside another field. */
+    /**
+     * The namespace name, compared case-insensitively. A match of two extensions only reports it alongside
+     * another field; on an allow it marks a pair of namespaces.
+     */
     NAMESPACE
 }

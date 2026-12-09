@@ -690,9 +690,10 @@ public class NameSquattingService {
         if (lookalike.getId() == other.getId()) {
             throw new ErrorResultException("A namespace cannot be allowed alongside itself", HttpStatus.BAD_REQUEST);
         }
+        var alreadyAllowed = ResultJson.success(
+                "Already allowed namespace " + lookalike.getName() + " alongside " + other.getName());
         if (allows.findNamespacePair(lookalike.getId(), other.getId()).isPresent()) {
-            return ResultJson.success(
-                    "Already allowed namespace " + lookalike.getName() + " alongside " + other.getName());
+            return alreadyAllowed;
         }
         var comparison = namespaceSimilarity.compare(lookalike.getName(), other.getName());
         if (!comparison.resembles()) {
@@ -712,7 +713,10 @@ public class NameSquattingService {
         allow.setReason(reason);
         allow.setDecidedById(admin.getId());
         allow.setDecidedAt(TimeUtil.getCurrentUTC());
-        allows.save(allow);
+        // Another admin may have allowed the pair since findNamespacePair.
+        if (!similarity.insertAllow(allow)) {
+            return alreadyAllowed;
+        }
 
         var result = ResultJson.success(
                 "Allowed namespace " + lookalike.getName() + " alongside " + other.getName());

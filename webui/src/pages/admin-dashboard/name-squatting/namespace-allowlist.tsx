@@ -143,7 +143,11 @@ export const NamespaceAllowlist: FC = () => {
                 </Box>
             );
         }
-        if (!allows || allows.length === 0) {
+        // A first page that failed to load lists nothing either way; the error above says so.
+        if (!allows) {
+            return null;
+        }
+        if (allows.length === 0) {
             return (
                 <Paper variant='outlined' sx={{ p: 3 }}>
                     <Typography variant='h6' component='h3'>

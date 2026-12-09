@@ -92,6 +92,21 @@ class NamespaceSimilarityJooqRepositoryTest extends AbstractPostgresContainerTes
         assertThat(pairOf(original, threeEdits)).isEmpty();
     }
 
+    // Two edits apart without sharing a broken trigram: 4/16 of the trigrams at nine characters, 5/17 at ten.
+    @Test
+    void findsAndComparesTwoSpreadEditsAtTheShortestLengthsAllowedThem() {
+        for (var length : List.of(9, 10)) {
+            var word = word(length);
+            var original = withExtension(namespace(word));
+            var twoEdits = replaceAt(replaceAt(word, 2), 6);
+            var lookalike = namespace(twoEdits);
+
+            assertThat(pairOf(original, lookalike)).as("pair of %s and %s", word, twoEdits)
+                    .hasValueSatisfying(found -> assertThat(found.editDistance()).isEqualTo(2));
+            assertThat(repo.compare(word, twoEdits).resembles()).as("%s resembles %s", twoEdits, word).isTrue();
+        }
+    }
+
     @Test
     void comparesNamesIgnoringCase() {
         var word = word(8);

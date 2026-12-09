@@ -521,8 +521,9 @@ public class NameSimilarityJooqRepository {
     }
 
     /**
-     * Store the allow unless the pair is already allowed, whichever way round, which the unique
-     * name_similarity_allow_pair_idx (V1_86) decides even when two admins allow it at once.
+     * Store the allow of extensions or of namespaces unless the pair is already allowed, whichever way round,
+     * which the unique name_similarity_allow_pair_idx (V1_86) and namespace_pair_idx (V1_88) decide even
+     * when two admins allow it at once.
      *
      * @return whether the allow was stored
      */
@@ -531,6 +532,8 @@ public class NameSimilarityJooqRepository {
         return dsl.insertInto(table)
                 .set(table.EXTENSION_ID, allow.getExtensionId())
                 .set(table.OTHER_EXTENSION_ID, allow.getOtherExtensionId())
+                .set(table.NAMESPACE_ID, allow.getNamespaceId())
+                .set(table.OTHER_NAMESPACE_ID, allow.getOtherNamespaceId())
                 .set(table.FIELD, allow.getField().name())
                 .set(table.SIMILARITY, allow.getSimilarity())
                 .set(table.LOOKALIKE_VALUE, allow.getLookalikeValue())

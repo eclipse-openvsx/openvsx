@@ -351,6 +351,33 @@ class NameSimilarityJooqRepositoryTest extends AbstractPostgresContainerTest {
                 .isEqualTo(1);
     }
 
+    @Test
+    void insertsANamespaceAllowOnlyOnceWhicheverWayRoundTheRaceGoes() {
+        var lookalike = namespace();
+        var original = namespace();
+        em.flush();
+
+        assertThat(repo.insertAllow(namespaceAllow(lookalike, original))).isTrue();
+        assertThat(repo.insertAllow(namespaceAllow(original, lookalike))).isFalse();
+        assertThat(
+                dsl.fetchCount(
+                        NAME_SIMILARITY_ALLOW,
+                        NAME_SIMILARITY_ALLOW.NAMESPACE_ID.in(lookalike.getId(), original.getId())))
+                .isEqualTo(1);
+    }
+
+    private static NameSimilarityAllow namespaceAllow(Namespace namespace, Namespace other) {
+        var allow = new NameSimilarityAllow();
+        allow.setNamespaceId(namespace.getId());
+        allow.setOtherNamespaceId(other.getId());
+        allow.setField(NameSimilarityField.NAMESPACE);
+        allow.setSimilarity(0.5f);
+        allow.setLookalikeValue(namespace.getName());
+        allow.setOtherValue(other.getName());
+        allow.setDecidedAt(PUBLISHED);
+        return allow;
+    }
+
     private String currentSetting(String setting) {
         return dsl.select(DSL.function("current_setting", String.class, DSL.inline(setting)))
                 .fetchOne(0, String.class);
