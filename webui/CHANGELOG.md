@@ -18,6 +18,7 @@ This change log covers only the frontend library (webui) of Open VSX.
 - The review dialog reopens with no comment, one star and no length error after Cancel, so Post Review no longer sends a comment or rating that was cancelled (#2503)
 - The review dialog's star buttons have accessible names ("1 star" to "5 stars"), so screen readers announce which rating each one sets (#2503)
 - The Docker image no longer returns 404 when a page other than `/` is opened directly or reloaded, such as an extension page: it now runs the Express version from `yarn.lock` instead of installing Express 4, which the server's fallback route does not support (#2508)
+- An extension's overview shows its sidebar, including Download and Install, while the README loads or when it fails to load, and says "No README available" for an empty README instead of a blank page (#2512)
 - A page that fails while rendering, such as an extension page, shows the error under the navbar instead of leaving the whole site blank; navigating to another page recovers (#2515)
 
 ### Removed
