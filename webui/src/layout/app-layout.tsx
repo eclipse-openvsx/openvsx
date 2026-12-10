@@ -12,10 +12,11 @@
  ********************************************************************************/
 
 import { FunctionComponent, lazy, Suspense, useContext, useEffect, useState } from 'react';
-import { Routes, Route, useNavigate } from 'react-router';
+import { Routes, Route, useLocation, useNavigate } from 'react-router';
 import { Box } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import { Banner } from '../components/banner';
+import { ErrorBoundary } from '../components/error-boundary';
 import { RegistryBanner } from '../components/registry-banner';
 import { ShortcutsModal } from '../components/shortcuts-modal';
 import { MainContext } from '../context';
@@ -55,6 +56,7 @@ const AppLayoutContent: FunctionComponent<AppLayoutProps> = props => {
     const legacyFooterHeight = typeof footer === 'object' && 'content' in footer ? footer.props?.footerHeight : 0;
 
     const navigate = useNavigate();
+    const location = useLocation();
     const { search } = useSearch();
     const [isBannerOpen, setIsBannerOpen] = useState(false);
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -123,29 +125,32 @@ const AppLayoutContent: FunctionComponent<AppLayoutProps> = props => {
                     // Only the fixed legacy footer needs clearance; the in-flow footer's gap lives on <PageContainer>.
                     pb: legacyFooterHeight ? `${legacyFooterHeight + 24}px` : 0
                 }}>
-                <Suspense fallback={null}>
-                    <Routes>
-                        <Route path={ExtensionListRoutes.MAIN} element={<HomePage />} />
-                        <Route path={ExtensionListRoutes.SEARCH} element={<SearchPage />} />
-                        <Route
-                            path={UserSettingsRoutes.MAIN}
-                            element={<UserSettings userLoading={props.userLoading} />}
-                        />
-                        <Route
-                            path={UserSettingsRoutes.EXTENSION_SETTINGS}
-                            element={<UserSettings userLoading={props.userLoading} />}
-                        />
-                        <Route
-                            path={UserSettingsRoutes.NAMESPACE_DETAIL}
-                            element={<UserSettings userLoading={props.userLoading} />}
-                        />
-                        <Route path={PublishRoutes.ROOT} element={<PublishPage />} />
-                        <Route path={NamespaceDetailRoutes.MAIN} element={<NamespaceDetail />} />
-                        <Route path={ExtensionDetailRoutes.MAIN} element={<ExtensionDetail />} />
-                        {AdditionalRoutes ?? null}
-                        <Route path='*' element={<NotFound />} />
-                    </Routes>
-                </Suspense>
+                {/* Keeps the navbar and footer when a page throws while rendering; any navigation retries. */}
+                <ErrorBoundary resetKey={location.key}>
+                    <Suspense fallback={null}>
+                        <Routes>
+                            <Route path={ExtensionListRoutes.MAIN} element={<HomePage />} />
+                            <Route path={ExtensionListRoutes.SEARCH} element={<SearchPage />} />
+                            <Route
+                                path={UserSettingsRoutes.MAIN}
+                                element={<UserSettings userLoading={props.userLoading} />}
+                            />
+                            <Route
+                                path={UserSettingsRoutes.EXTENSION_SETTINGS}
+                                element={<UserSettings userLoading={props.userLoading} />}
+                            />
+                            <Route
+                                path={UserSettingsRoutes.NAMESPACE_DETAIL}
+                                element={<UserSettings userLoading={props.userLoading} />}
+                            />
+                            <Route path={PublishRoutes.ROOT} element={<PublishPage />} />
+                            <Route path={NamespaceDetailRoutes.MAIN} element={<NamespaceDetail />} />
+                            <Route path={ExtensionDetailRoutes.MAIN} element={<ExtensionDetail />} />
+                            {AdditionalRoutes ?? null}
+                            <Route path='*' element={<NotFound />} />
+                        </Routes>
+                    </Suspense>
+                </ErrorBoundary>
             </Box>
             <AppFooter onOpenShortcuts={() => setShortcutsOpen(true)} />
             <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

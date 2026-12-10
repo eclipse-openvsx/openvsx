@@ -13,6 +13,8 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useNavigate, useSearchParams } from 'react-router';
 import { Main } from '../../../src/main';
 import { PageSettings } from '../../../src/page-settings';
 import { ExtensionRegistryService } from '../../../src/extension-registry-service';
@@ -22,7 +24,11 @@ const Home = () => <div>home</div>;
 
 // not named render*, so the testing-library naming rule does not treat the service stub it returns
 // as a render result
-const mountApp = (banner?: PageSettings['elements']['banner']) => {
+const mountApp = (
+    banner?: PageSettings['elements']['banner'],
+    home: PageSettings['elements']['home'] = Home,
+    route = '/'
+) => {
     const service = {
         getUser: vi.fn().mockRejectedValue({ error: 'Not logged in.', status: 200 }),
         getRegistryVersion: vi.fn().mockResolvedValue({ version: '1.0.0' }),
@@ -35,11 +41,11 @@ const mountApp = (banner?: PageSettings['elements']['banner']) => {
     } as unknown as ExtensionRegistryService;
     const pageSettings = {
         pageTitle: 'test',
-        elements: { home: Home, banner },
+        elements: { home, banner },
         urls: { extensionDefaultIcon: '', namespaceAccessInfo: '' }
     } as PageSettings;
 
-    renderInEntryShell(<Main service={service} pageSettings={pageSettings} loginProviders={{}} />);
+    renderInEntryShell(<Main service={service} pageSettings={pageSettings} loginProviders={{}} />, { route });
     return service;
 };
 
@@ -56,5 +62,40 @@ describe('AppLayout banner', () => {
         expect(await screen.findByText('From page settings')).toBeInTheDocument();
         await waitFor(() => expect(service.getUser).toHaveBeenCalled());
         expect(service.getSiteSettings).not.toHaveBeenCalled();
+    });
+});
+
+describe('AppLayout render errors', () => {
+    it('keeps the layout and shows the error when a page throws while rendering', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        mountApp(undefined, () => {
+            throw new Error('readme parser failed');
+        });
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('readme parser failed');
+        expect(await screen.findByText('Configured by an admin')).toBeVisible();
+    });
+
+    it('renders the page again after a navigation that changes only the query', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        // The banner sits outside the boundary, like the navbar search field.
+        const SearchAgain = () => {
+            const navigate = useNavigate();
+            return <button onClick={() => navigate('/?q=good')}>search again</button>;
+        };
+        const QueryPage = () => {
+            const [params] = useSearchParams();
+            if (params.get('q') === 'bad') {
+                throw new Error('cannot render bad');
+            }
+            return <div>results for {params.get('q')}</div>;
+        };
+        mountApp({ content: SearchAgain }, QueryPage, '/?q=bad');
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('cannot render bad');
+        await userEvent.click(await screen.findByRole('button', { name: 'search again' }));
+
+        expect(await screen.findByText('results for good')).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 });
