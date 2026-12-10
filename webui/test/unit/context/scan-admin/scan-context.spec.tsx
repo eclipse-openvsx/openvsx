@@ -105,6 +105,35 @@ describe('ScanProvider — scans loading flag', () => {
     });
 });
 
+describe('ScanProvider — files loading flag', () => {
+    it('keeps the outgoing tab files out of the next tab until its data arrives', async () => {
+        const { service, getAllScans } = createMockService();
+        const blocked = deferred<{ files: unknown[]; totalSize: number }>();
+        service.admin.getFiles
+            .mockResolvedValueOnce({
+                files: [{ id: '1', fileName: 'f1', fileHash: 'h1', decision: 'allowed' }],
+                totalSize: 1
+            })
+            .mockReturnValueOnce(blocked.promise);
+        const { result } = setup(service);
+        await waitFor(() => expect(getAllScans).toHaveBeenCalledTimes(1));
+
+        act(() => result.current.actions.setTab(4));
+        await waitFor(() => expect(result.current.state.files).toHaveLength(1));
+
+        act(() => result.current.actions.setTab(5));
+        await waitFor(() => expect(service.admin.getFiles).toHaveBeenCalledTimes(2));
+        expect(result.current.state.files).toHaveLength(0);
+        expect(result.current.state.isLoadingFiles).toBe(true);
+
+        act(() =>
+            blocked.resolve({ files: [{ id: '2', fileName: 'f2', fileHash: 'h2', decision: 'blocked' }], totalSize: 1 })
+        );
+        await waitFor(() => expect(result.current.state.files.map(f => f.id)).toEqual(['2']));
+        expect(result.current.state.isLoadingFiles).toBe(false);
+    });
+});
+
 describe('ScanProvider — selection across a refresh', () => {
     // Regression test: a refresh that drops a checked scan must not keep its ID, since
     // the confirm dialog lists only loaded rows but the decision sends every checked ID.
@@ -159,6 +188,43 @@ describe('ScanProvider — selection across a refresh', () => {
         act(() => result.current.actions.executeFileAction());
         await waitFor(() => expect(deleteFileDecisions).toHaveBeenCalledTimes(1));
         expect(deleteFileDecisions).toHaveBeenCalledWith({ fileIds: [1] });
+    });
+});
+
+describe('ScanProvider — returning to a tab', () => {
+    it('lists the scans again after Scans → Allowed Files → Scans', async () => {
+        const { service, scansCalls, getAllScans } = createMockService();
+        const { result } = setup(service);
+        await waitFor(() => expect(getAllScans).toHaveBeenCalledTimes(1));
+        act(() => scansCalls[0].resolve({ scans: [scanFixture('scan-0', 'foo')], totalSize: 1 }));
+        await waitFor(() => expect(result.current.state.scans).toHaveLength(1));
+
+        act(() => result.current.actions.setTab(4));
+        await waitFor(() => expect(service.admin.getFiles).toHaveBeenCalledTimes(1));
+        act(() => result.current.actions.setTab(0));
+
+        await waitFor(() => expect(result.current.state.scans).toHaveLength(1));
+        expect(result.current.state.isLoadingScans).toBe(false);
+    });
+
+    it('lists the files again after Allowed Files → Scans → Allowed Files', async () => {
+        const { service, scansCalls, getAllScans } = createMockService();
+        service.admin.getFiles.mockResolvedValue({
+            files: [{ id: '1', fileName: 'f1', fileHash: 'h1', decision: 'allowed' }],
+            totalSize: 1
+        });
+        const { result } = setup(service);
+        await waitFor(() => expect(getAllScans).toHaveBeenCalledTimes(1));
+        act(() => scansCalls[0].resolve({ scans: [], totalSize: 0 }));
+
+        act(() => result.current.actions.setTab(4));
+        await waitFor(() => expect(result.current.state.files).toHaveLength(1));
+        act(() => result.current.actions.setTab(0));
+        await waitFor(() => expect(getAllScans).toHaveBeenCalledTimes(2));
+        act(() => result.current.actions.setTab(4));
+
+        await waitFor(() => expect(result.current.state.files).toHaveLength(1));
+        expect(result.current.state.isLoadingFiles).toBe(false);
     });
 });
 

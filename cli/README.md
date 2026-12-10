@@ -128,7 +128,7 @@ If you already have the package, manifest and signature files on disk - e.g. ext
 The `login` command lets you store an access token for a namespace.
 
  * `ovsx login <name>`
-   the name must correspond to the `publisher` of your extension. `ovsx` will ask you to provide an access token.
+   the name must correspond to the `publisher` of your extension. `ovsx` stores the access token given with `-p`/`--pat` or `OVSX_PAT` once the registry accepts it, and otherwise asks you to provide one.
 
 The `logout` command lets you remove a stored access token.
 

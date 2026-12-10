@@ -17,6 +17,7 @@ This change log covers only the command line interface (CLI) of Open VSX.
 - `verify` checks versions older than the 100 newest an extension lists in its metadata, instead of failing with "has no published version" (#2483)
 - `publish` given both a package file and `-i` exits with status 1 instead of 0, so scripts and CI see the failure; its usage and that of an unknown command go to stderr instead of stdout (#2485)
 - `show` counts every version it leaves out of the history table, instead of only those in the first 100 version/platform entries, which under-reported extensions with long histories (#2489)
+- `login` stores the token given with `--pat` or `OVSX_PAT` once the registry accepts it, without prompting, so it can run non-interactively; it names the source and says when it replaced a stored token (#2511)
 
 ### Dependencies
 
