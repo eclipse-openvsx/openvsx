@@ -11,28 +11,39 @@ import { confirm } from '@inquirer/prompts';
 import { addEnvOptions } from './util';
 import { openDefaultStore } from './store';
 import { LoginOptions } from './login-options';
-import { getStoredPAT, patKey, requestPAT } from './pat';
+import { doVerifyPat, getStoredPAT, patKey, requestPAT } from './pat';
 
 export default async function login(options: LoginOptions) {
+	const patSource = options.pat ? '--pat' : 'OVSX_PAT';
 	addEnvOptions(options);
 	if (!options.namespace) {
         throw new Error('Missing namespace name.');
     }
 
 	const store = await openDefaultStore();
-	let pat = await getStoredPAT(store, options.namespace, options);
+	const stored = await getStoredPAT(store, options.namespace, options);
+	let pat = options.pat;
 	if (pat) {
-		console.log(`Namespace '${options.namespace}' is already known.`);
-		const overwrite = await confirm({
-			message: 'Do you want to overwrite its PAT?',
-			default: false
-		});
+		await doVerifyPat(options);
+	} else {
+		if (stored) {
+			console.log(`Namespace '${options.namespace}' is already known.`);
+			const overwrite = await confirm({
+				message: 'Do you want to overwrite its PAT?',
+				default: false
+			});
 
-		if (!overwrite) {
-			throw new Error('Aborted.');
+			if (!overwrite) {
+				throw new Error('Aborted.');
+			}
 		}
-	}
 
-	pat = await requestPAT(options.namespace, options);
+		pat = await requestPAT(options.namespace, options);
+	}
 	await store.add(patKey(options.namespace, options), pat);
+	if (options.pat) {
+		console.log(stored
+			? `Replaced the stored token for namespace '${options.namespace}' with the one from ${patSource}.`
+			: `Stored the token from ${patSource} for namespace '${options.namespace}'.`);
+	}
 }
