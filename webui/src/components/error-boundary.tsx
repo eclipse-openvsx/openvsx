@@ -19,16 +19,16 @@ import { Box, Typography } from '@mui/material';
  * unmounting the whole page. A new `resetKey` (e.g. the location) renders the children again.
  */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
-    state: ErrorBoundaryState = { failed: false };
+    state: ErrorBoundaryState = { failed: false, resetKey: this.props.resetKey };
 
     static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
         return { failed: true, message: error instanceof Error ? error.message : String(error) };
     }
 
-    componentDidUpdate(prevProps: ErrorBoundaryProps) {
-        if (this.state.failed && prevProps.resetKey !== this.props.resetKey) {
-            this.setState({ failed: false, message: undefined });
-        }
+    // Compared against the key the boundary last rendered with, so a page failing on the render that
+    // brought a new key is not retried at once.
+    static getDerivedStateFromProps(props: ErrorBoundaryProps, state: ErrorBoundaryState): ErrorBoundaryState | null {
+        return props.resetKey === state.resetKey ? null : { failed: false, resetKey: props.resetKey };
     }
 
     render() {
@@ -56,4 +56,5 @@ export interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
     failed: boolean;
     message?: string;
+    resetKey?: unknown;
 }

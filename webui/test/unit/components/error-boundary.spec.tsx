@@ -37,4 +37,30 @@ describe('ErrorBoundary', () => {
         expect(screen.getByText('page b')).toBeInTheDocument();
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
+
+    it('does not retry a page that fails on the render that brought a new reset key', () => {
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const Broken = () => {
+            throw new Error('boom');
+        };
+        // React reports each error a boundary catches once, so a retry shows up as a second report.
+        const failOnUpdate = (fromKey: string, toKey: string) => {
+            const { rerender, unmount } = render(
+                <ErrorBoundary resetKey={fromKey}>
+                    <p>page</p>
+                </ErrorBoundary>
+            );
+            consoleError.mockClear();
+            rerender(
+                <ErrorBoundary resetKey={toKey}>
+                    <Broken />
+                </ErrorBoundary>
+            );
+            unmount();
+            return consoleError.mock.calls.filter(args => String(args[0]).includes('The above error occurred')).length;
+        };
+
+        expect(failOnUpdate('/a', '/b')).toBe(1);
+        expect(failOnUpdate('/a', '/a')).toBe(1);
+    });
 });
