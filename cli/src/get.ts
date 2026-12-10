@@ -104,7 +104,7 @@ async function printMetadata(registry: Registry, extension: Extension, output?: 
     }
     let filePath: string | undefined;
     const stats = fs.statSync(output, { throwIfNoEntry: false });
-    if (stats?.isDirectory() || !stats && output.endsWith(path.sep)) {
+    if (stats?.isDirectory() || !stats && endsWithSeparator(output)) {
         const fileName = checkFileName(`${extension.namespace}.${extension.name}-${extension.version}.json`);
         filePath = path.resolve(process.cwd(), output, fileName);
     } else {
@@ -122,7 +122,7 @@ async function download(registry: Registry, extension: Extension, output?: strin
     let filePath: string | undefined;
     if (output) {
         const stats = fs.statSync(output, { throwIfNoEntry: false });
-        if (stats?.isDirectory() || !stats && output.endsWith(path.sep)) {
+        if (stats?.isDirectory() || !stats && endsWithSeparator(output)) {
             filePath = path.resolve(process.cwd(), output, downloadFileName(downloadUrl));
         } else {
             filePath = path.resolve(process.cwd(), output);
@@ -134,6 +134,11 @@ async function download(registry: Registry, extension: Extension, output?: strin
     const target = extension.targetPlatform !== 'universal' ? '@' + extension.targetPlatform : '';
     console.log(`Downloading ${extension.namespace}.${extension.name}-${extension.version}${target} to ${filePath}`);
     await registry.download(filePath, new URL(downloadUrl));
+}
+
+// Windows accepts `/` as well as `\`, so `-o out/` names a directory there too.
+function endsWithSeparator(output: string): boolean {
+    return output.endsWith('/') || output.endsWith(path.sep);
 }
 
 function downloadFileName(downloadUrl: string): string {

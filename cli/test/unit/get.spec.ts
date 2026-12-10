@@ -255,6 +255,29 @@ describe('get', () => {
         });
     });
 
+    describe('with the Windows path separator', () => {
+        let getOnWindows: typeof getExtension;
+        beforeEach(async () => {
+            vi.resetModules();
+            vi.doMock('path', async () => {
+                const actual = await vi.importActual<typeof import('path')>('path');
+                return { ...actual, sep: '\\', default: { ...actual, sep: '\\' } };
+            });
+            ({ getExtension: getOnWindows } = await import('../../src/get'));
+        });
+        afterEach(() => {
+            vi.doUnmock('path');
+        });
+        it.each([
+            ['download', false, 'acme.tool-2.0.0.vsix'],
+            ['metadata', true, 'acme.tool-2.0.0.json']
+        ])('treats a missing %s output path ending in `/` as a directory', async (_, metadata, fileName) => {
+            const stub = await startRegistryStub();
+            stubs.push(stub);
+            await getOnWindows({ extensionId: 'acme.tool', registryUrl: stub.url, metadata, output: path.join(cwd, 'out') + '/' });
+            expect(fs.readdirSync(path.join(cwd, 'out'))).toEqual([fileName]);
+        });
+    });
     describe('version selection', () => {
 
         it('downloads the latest version when no constraint is given', async () => {
