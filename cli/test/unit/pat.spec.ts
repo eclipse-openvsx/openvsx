@@ -198,6 +198,7 @@ describe('a stored personal access token', () => {
         await login({ namespace: 'foo', registryUrl, pat: 'given.pat' });
         expect(prompts.password).not.toHaveBeenCalled();
         expect([...entries]).toEqual([[patKey('foo', { registryUrl }), 'given.pat']]);
+        expect(console.log).toHaveBeenCalledWith("Stored the token from --pat for namespace 'foo'.");
     });
 
     it('is stored by login from OVSX_PAT without prompting', async () => {
@@ -206,6 +207,7 @@ describe('a stored personal access token', () => {
         await login({ namespace: 'foo', registryUrl });
         expect(prompts.password).not.toHaveBeenCalled();
         expect([...entries]).toEqual([[patKey('foo', { registryUrl }), 'env.pat']]);
+        expect(console.log).toHaveBeenCalledWith("Stored the token from OVSX_PAT for namespace 'foo'.");
     });
 
     it('is replaced by login from --pat without asking to overwrite', async () => {
@@ -214,6 +216,17 @@ describe('a stored personal access token', () => {
         await login({ namespace: 'foo', registryUrl, pat: 'given.pat' });
         expect(prompts.confirm).not.toHaveBeenCalled();
         expect(entries.get(patKey('foo', { registryUrl }))).toBe('given.pat');
+        expect(console.log).toHaveBeenCalledWith("Replaced the stored token for namespace 'foo' with the one from --pat.");
+    });
+
+    it('is replaced by login from OVSX_PAT and says so', async () => {
+        vi.stubEnv('OVSX_PAT', 'env.pat');
+        const registryUrl = await givenRegistry();
+        entries.set(patKey('foo', { registryUrl }), 'old.pat');
+        await login({ namespace: 'foo', registryUrl });
+        expect(prompts.confirm).not.toHaveBeenCalled();
+        expect(entries.get(patKey('foo', { registryUrl }))).toBe('env.pat');
+        expect(console.log).toHaveBeenCalledWith("Replaced the stored token for namespace 'foo' with the one from OVSX_PAT.");
     });
 
     it('is not stored by login when the registry rejects --pat', async () => {
