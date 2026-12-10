@@ -150,7 +150,7 @@ export const useScansEffect = (service: any, state: ScanState, dispatch: Dispatc
 
     const dateParams = getDateRangeParams(state.dateRange);
 
-    const { data, error, isLoading } = useReportedQuery(
+    const { data, error, isLoading, isPlaceholderData } = useReportedQuery(
         useQuery({
             queryKey: [
                 'admin',
@@ -253,8 +253,10 @@ export const useScansEffect = (service: any, state: ScanState, dispatch: Dispatc
         }
     }, [enabled, isLoading, dispatch]);
 
+    // Skip placeholder rows from another key, and re-sync when a cached entry,
+    // whose data reference is unchanged, replaces them after `SET_TAB` cleared the list.
     useEffect(() => {
-        if (data) {
+        if (data && !isPlaceholderData) {
             dispatch({ type: 'SET_SCANS', payload: data });
             // `keepPreviousData` makes the query's `isLoading` stay false across a key
             // change once any fetch has ever succeeded, so it never flips the loading
@@ -263,7 +265,7 @@ export const useScansEffect = (service: any, state: ScanState, dispatch: Dispatc
             dispatch({ type: 'SET_LOADING_SCANS', payload: false });
             dispatch({ type: 'SET_LAST_REFRESHED', payload: new Date() });
         }
-    }, [data, dispatch]);
+    }, [data, isPlaceholderData, dispatch]);
 
     useEffect(() => {
         if (error) {
@@ -347,7 +349,7 @@ export const useFilesEffect = (service: any, state: ScanState, dispatch: Dispatc
     const enabled = state.selectedTab >= 4;
     const dateParams = getFileDateRange(state.fileDateRange);
 
-    const { data, error, isLoading } = useReportedQuery(
+    const { data, error, isLoading, isPlaceholderData } = useReportedQuery(
         useQuery({
             queryKey: [
                 'admin',
@@ -391,8 +393,9 @@ export const useFilesEffect = (service: any, state: ScanState, dispatch: Dispatc
         }
     }, [enabled, isLoading, dispatch]);
 
+    // See useScansEffect for why placeholder data is skipped.
     useEffect(() => {
-        if (data) {
+        if (data && !isPlaceholderData) {
             dispatch({ type: 'SET_FILES', payload: data });
             // See the matching comment in useScansEffect: `keepPreviousData` keeps
             // `isLoading` false across a key change, so the loading flag `SET_TAB`
@@ -400,7 +403,7 @@ export const useFilesEffect = (service: any, state: ScanState, dispatch: Dispatc
             dispatch({ type: 'SET_LOADING_FILES', payload: false });
             dispatch({ type: 'SET_LAST_REFRESHED', payload: new Date() });
         }
-    }, [data, dispatch]);
+    }, [data, isPlaceholderData, dispatch]);
 
     useEffect(() => {
         if (error) {
