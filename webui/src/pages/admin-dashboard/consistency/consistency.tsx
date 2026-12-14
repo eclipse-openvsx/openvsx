@@ -116,63 +116,70 @@ const ConsistencyCheckCard: FC<{ check: ConsistencyCheck; expanded: boolean; onT
     const healthy = check.currentFindingsCount === 0;
 
     return (
-        <Accordion expanded={expanded} onChange={onToggle} sx={{ mb: 1 }}>
-            <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, width: '100%', pr: 2 }}>
-                    <Chip
-                        label={healthy ? 'OK' : `${check.currentFindingsCount} found`}
-                        color={healthy ? 'success' : 'error'}
-                        size='small'
-                    />
-                    <Box sx={{ flex: 1 }}>
-                        <Typography variant='subtitle1'>{check.name}</Typography>
-                        <Typography variant='body2' color='text.secondary'>
-                            {check.description}
-                        </Typography>
+        <Box sx={{ mb: 1 }}>
+            <Accordion expanded={expanded} onChange={onToggle}>
+                <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, width: '100%', pr: 2 }}>
+                        <Chip
+                            label={healthy ? 'OK' : `${check.currentFindingsCount} found`}
+                            color={healthy ? 'success' : 'error'}
+                            size='small'
+                        />
+                        <Box sx={{ flex: 1 }}>
+                            <Typography variant='subtitle1'>{check.name}</Typography>
+                            <Typography variant='body2' color='text.secondary'>
+                                {check.description}
+                            </Typography>
+                        </Box>
+                        {!healthy && (
+                            <ButtonWithProgress
+                                working={fixAll.isPending}
+                                onClick={event => {
+                                    // Fixing must not also toggle the accordion the button sits inside of.
+                                    event.stopPropagation();
+                                    fixAll.mutate();
+                                }}>
+                                Fix all
+                            </ButtonWithProgress>
+                        )}
                     </Box>
-                    {!healthy && (
-                        <ButtonWithProgress
-                            working={fixAll.isPending}
-                            onClick={event => {
-                                // Fixing must not also toggle the accordion the button sits inside of.
-                                event.stopPropagation();
-                                fixAll.mutate();
-                            }}>
-                            Fix all
-                        </ButtonWithProgress>
-                    )}
-                </Box>
-            </AccordionSummary>
-            <AccordionDetails>
-                {fixAll.isError && <Alert severity='error'>{handleError(fixAll.error)}</Alert>}
-                {fixOne.isError && <Alert severity='error'>{handleError(fixOne.error)}</Alert>}
-                {error && <Alert severity='error'>{handleError(error)}</Alert>}
+                </AccordionSummary>
+                <AccordionDetails>
+                    {fixOne.isError && <Alert severity='error'>{handleError(fixOne.error)}</Alert>}
+                    {error && <Alert severity='error'>{handleError(error)}</Alert>}
 
-                {!error &&
-                    !isLoading &&
-                    data &&
-                    (data.findings.length === 0 ? (
-                        <Typography color='text.secondary'>No inconsistencies found.</Typography>
-                    ) : (
-                        <Paper variant='outlined'>
-                            <List dense>
-                                {data.findings.map(finding => (
-                                    <ListItem
-                                        key={finding.entityId}
-                                        secondaryAction={
-                                            <ButtonWithProgress
-                                                working={fixOne.isPending && fixOne.variables === finding.entityId}
-                                                onClick={() => fixOne.mutate(finding.entityId)}>
-                                                Fix
-                                            </ButtonWithProgress>
-                                        }>
-                                        <ListItemText primary={finding.label} secondary={finding.detail} />
-                                    </ListItem>
-                                ))}
-                            </List>
-                        </Paper>
-                    ))}
-            </AccordionDetails>
-        </Accordion>
+                    {!error &&
+                        !isLoading &&
+                        data &&
+                        (data.findings.length === 0 ? (
+                            <Typography color='text.secondary'>No inconsistencies found.</Typography>
+                        ) : (
+                            <Paper variant='outlined'>
+                                <List dense>
+                                    {data.findings.map(finding => (
+                                        <ListItem
+                                            key={finding.entityId}
+                                            secondaryAction={
+                                                <ButtonWithProgress
+                                                    working={fixOne.isPending && fixOne.variables === finding.entityId}
+                                                    onClick={() => fixOne.mutate(finding.entityId)}>
+                                                    Fix
+                                                </ButtonWithProgress>
+                                            }>
+                                            <ListItemText primary={finding.label} secondary={finding.detail} />
+                                        </ListItem>
+                                    ))}
+                                </List>
+                            </Paper>
+                        ))}
+                </AccordionDetails>
+            </Accordion>
+            {/* Outside the accordion because "Fix all" also works on a collapsed card. */}
+            {fixAll.isError && (
+                <Alert severity='error' sx={{ mt: 0.5 }}>
+                    {handleError(fixAll.error)}
+                </Alert>
+            )}
+        </Box>
     );
 };

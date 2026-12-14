@@ -97,6 +97,21 @@ describe('DataConsistency', () => {
         expect(service.admin.getConsistencyFindings).not.toHaveBeenCalled();
     });
 
+    it('shows a failed "Fix all" on a collapsed check card', async () => {
+        const service = serviceWith({
+            fixConsistencyFindings: vi.fn().mockRejectedValue({ error: 'Fix failed.', status: 500 })
+        });
+        const ue = userEvent.setup();
+        renderWithProviders(<DataConsistency />, { mainContext: { service } });
+
+        await screen.findByText('Extension active flag');
+        await ue.click(screen.getByRole('button', { name: 'Fix all' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Fix failed.');
+        expect(screen.getByRole('alert')).toBeVisible();
+        expect(service.admin.getConsistencyFindings).not.toHaveBeenCalled();
+    });
+
     it('refreshes the overview on demand without triggering any server action', async () => {
         const service = serviceWith();
         const ue = userEvent.setup();

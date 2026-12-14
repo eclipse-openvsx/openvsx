@@ -2,6 +2,12 @@
 
 This change log covers only the frontend library (webui) of Open VSX.
 
+## [next] (unreleased)
+
+### Fixed
+
+- The Data Consistency admin page shows a failed "Fix all" on the check's card even when the card is collapsed, instead of hiding the error until it is expanded (#2521)
+
 ## [1.5.0] - 2026-12-10
 
 ### Added
