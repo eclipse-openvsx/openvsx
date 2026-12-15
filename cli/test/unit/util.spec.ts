@@ -15,8 +15,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { Command, CommanderError } from 'commander';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getTempFilePath, handleError, levenshtein, parseNonNegativeInt, readManifest, writeManifest } from '../../src/util';
+import { afterEach, describe, expect, it } from 'vitest';
+import { getTempFilePath, levenshtein, parseNonNegativeInt, readManifest, writeManifest } from '../../src/util';
 
 describe('parseNonNegativeInt', () => {
 
@@ -157,32 +157,5 @@ describe('file helpers', () => {
 
     it('readManifest rejects when package.json is missing', async () => {
         await expect(readManifest(givenTempDir())).rejects.toMatchObject({ code: 'ENOENT' });
-    });
-});
-
-describe('handleError', () => {
-    const hint = 'See the documentation for more information.';
-
-    afterEach(() => {
-        vi.restoreAllMocks();
-    });
-
-    function printed(debug: boolean, reason: unknown): unknown[][] {
-        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-        handleError(debug, hint, false)(reason);
-        return error.mock.calls;
-    }
-
-    it('prints the additional message after an error message', () => {
-        expect(printed(false, new Error('failed'))).toEqual([['\u274c  failed'], [hint]]);
-    });
-
-    it('prints the additional message after the full error with --debug', () => {
-        const reason = new Error('failed');
-        expect(printed(true, reason)).toEqual([[reason], [hint]]);
-    });
-
-    it('prints the additional message after a string reason', () => {
-        expect(printed(false, 'failed')).toEqual([['\u274c  failed'], [hint]]);
     });
 });

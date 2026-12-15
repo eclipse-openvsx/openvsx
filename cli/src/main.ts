@@ -84,7 +84,7 @@ module.exports = function (argv: string[]): void {
                     if (reasons.length > 0) {
                         const message = 'See the documentation for more information:\n'
                             + 'https://github.com/eclipse/openvsx/wiki/Publishing-Extensions';
-                        const errorHandler = handleError(debug, undefined, false);
+                        const errorHandler = handleError(debug, false);
                         for (const reason of reasons) {
                             errorHandler(reason);
                         }
