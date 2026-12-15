@@ -11,7 +11,7 @@
  * SPDX-License-Identifier: EPL-2.0
  *****************************************************************************/
 
-import { FC, useState } from 'react';
+import { FC, useEffect, useState } from 'react';
 import {
     Accordion,
     AccordionDetails,
@@ -114,6 +114,15 @@ const ConsistencyCheckCard: FC<{ check: ConsistencyCheck; expanded: boolean; onT
     const fixOne = useFixConsistencyFinding(check.id);
 
     const healthy = check.currentFindingsCount === 0;
+    // A failed fix is stale once the check is healthy; don't let it resurface if findings return.
+    const { reset: resetFixAll } = fixAll;
+    const { reset: resetFixOne } = fixOne;
+    useEffect(() => {
+        if (healthy) {
+            resetFixAll();
+            resetFixOne();
+        }
+    }, [healthy, resetFixAll, resetFixOne]);
 
     return (
         <Box sx={{ mb: 1 }}>
@@ -145,7 +154,7 @@ const ConsistencyCheckCard: FC<{ check: ConsistencyCheck; expanded: boolean; onT
                     </Box>
                 </AccordionSummary>
                 <AccordionDetails>
-                    {fixOne.isError && <Alert severity='error'>{handleError(fixOne.error)}</Alert>}
+                    {!healthy && fixOne.isError && <Alert severity='error'>{handleError(fixOne.error)}</Alert>}
                     {error && <Alert severity='error'>{handleError(error)}</Alert>}
 
                     {!error &&
@@ -175,7 +184,7 @@ const ConsistencyCheckCard: FC<{ check: ConsistencyCheck; expanded: boolean; onT
                 </AccordionDetails>
             </Accordion>
             {/* Outside the accordion because "Fix all" also works on a collapsed card. */}
-            {fixAll.isError && (
+            {!healthy && fixAll.isError && (
                 <Alert severity='error' sx={{ mt: 0.5 }}>
                     {handleError(fixAll.error)}
                 </Alert>
