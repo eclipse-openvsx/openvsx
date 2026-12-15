@@ -239,7 +239,8 @@ class IntegrationTest extends AbstractPostgresContainerTest {
     private void latestVSCodeMetadataCachedOnce() {
         var cache = cacheManager.getCache(CACHE_LATEST_EXTENSION_VERSION_VSCODE);
         assertThat(cache).isNotNull();
-        assertThat(cache.get(new LatestExtensionVersionVSCodeCacheKeyGenerator().generate("EditorConfig", "EditorConfig")))
+        assertThat(
+                cache.get(new LatestExtensionVersionVSCodeCacheKeyGenerator().generate("EditorConfig", "EditorConfig")))
                 .isNotNull();
         assertThat(cache.get(new SimpleKey("EditorConfig", "EditorConfig"))).isNull();
     }
