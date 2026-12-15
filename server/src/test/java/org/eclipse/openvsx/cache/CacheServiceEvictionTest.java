@@ -38,6 +38,7 @@ import org.eclipse.openvsx.util.AfterCommitExecutor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.eclipse.openvsx.cache.CacheService.CACHE_EXTENSION_JSON;
 import static org.eclipse.openvsx.cache.CacheService.CACHE_LATEST_EXTENSION_VERSION;
+import static org.eclipse.openvsx.cache.CacheService.CACHE_LATEST_EXTENSION_VERSION_VSCODE;
 import static org.eclipse.openvsx.cache.CacheService.CACHE_MALICIOUS_EXTENSIONS;
 import static org.eclipse.openvsx.cache.CacheService.CACHE_NAMESPACE_DETAILS_JSON;
 import static org.mockito.ArgumentMatchers.any;
@@ -63,6 +64,7 @@ class CacheServiceEvictionTest {
                 new LatestExtensionVersionsByPlatformCacheKeyGenerator(),
                 Mockito.mock(FilesCacheKeyGenerator.class),
                 new NamespaceDetailsCacheKeyGenerator(),
+                new LatestExtensionVersionVSCodeCacheKeyGenerator(),
                 // inline, so these tests stay about which way an eviction goes rather than when
                 new AfterCommitExecutor() {
                     @Override
@@ -272,6 +274,19 @@ class CacheServiceEvictionTest {
         var cachedKey = new NamespaceDetailsCacheKeyGenerator().generate(null, null, "FOO");
 
         service().evictNamespaceDetails(extension(0));
+
+        verify(cache).evictIfPresent(cachedKey);
+    }
+
+    // The /vscode/gallery/{namespace}/{extension}/latest lookup ignores case, so the entry cached for
+    // the spelling of a request must be the one evicted for the stored names.
+    @Test
+    void evictsTheLatestVSCodeVersionCachedUnderAnySpellingOfTheId() {
+        var cache = Mockito.mock(Cache.class);
+        Mockito.when(cacheManager.getCache(CACHE_LATEST_EXTENSION_VERSION_VSCODE)).thenReturn(cache);
+        var cachedKey = new LatestExtensionVersionVSCodeCacheKeyGenerator().generate(null, null, "foo", "BAR");
+
+        service().evictLatestExtensionVersion(extension(0));
 
         verify(cache).evictIfPresent(cachedKey);
     }

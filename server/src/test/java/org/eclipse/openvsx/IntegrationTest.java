@@ -27,6 +27,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.cache.CacheManager;
+import org.springframework.cache.interceptor.SimpleKey;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -35,9 +36,12 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.web.client.RestTemplate;
 import tools.jackson.databind.JsonNode;
 
+import org.eclipse.openvsx.adapter.ExtensionQueryResult;
+import org.eclipse.openvsx.cache.LatestExtensionVersionVSCodeCacheKeyGenerator;
 import org.eclipse.openvsx.json.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.eclipse.openvsx.cache.CacheService.CACHE_LATEST_EXTENSION_VERSION_VSCODE;
 import static org.eclipse.openvsx.cache.CacheService.CACHE_NAMESPACE_DETAILS_JSON;
 
 /**
@@ -93,6 +97,9 @@ class IntegrationTest extends AbstractPostgresContainerTest {
         getExtensionMetadata("/api/editorconfig/editorconfig/universal");
         getExtensionMetadata("/api/editorconfig/editorconfig/universal/0.16.6");
         getExtensionMetadata("/api/editorconfig/editorconfig/universal/latest");
+        getLatestVSCodeMetadata("/vscode/gallery/editorconfig/editorconfig/latest");
+        getLatestVSCodeMetadata("/vscode/gallery/EditorConfig/EditorConfig/latest");
+        latestVSCodeMetadataCachedOnce();
 
         getVersionsMetadata("editorconfig", "editorconfig", null);
         getVersionsMetadata("editorconfig", "editorconfig", "universal");
@@ -219,6 +226,23 @@ class IntegrationTest extends AbstractPostgresContainerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().getDescription()).isEqualTo("EditorConfig Support for Visual Studio Code");
+    }
+
+    private void getLatestVSCodeMetadata(String url) {
+        var response = restTemplate.getForEntity(apiCall(url), ExtensionQueryResult.Extension.class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().versions().getFirst().version()).isEqualTo("0.16.6");
+    }
+
+    // Every spelling of an extension's id must share one entry, or evicting by the stored names misses the others.
+    private void latestVSCodeMetadataCachedOnce() {
+        var cache = cacheManager.getCache(CACHE_LATEST_EXTENSION_VERSION_VSCODE);
+        assertThat(cache).isNotNull();
+        assertThat(
+                cache.get(new LatestExtensionVersionVSCodeCacheKeyGenerator().generate("EditorConfig", "EditorConfig")))
+                .isNotNull();
+        assertThat(cache.get(new SimpleKey("EditorConfig", "EditorConfig"))).isNull();
     }
 
     private void getVersionsMetadata(String namespace, String extension, String target) {

@@ -6,6 +6,10 @@ Releases up to and including v1.2.0 were backfilled from the GitHub release note
 
 ## [next] (unreleased)
 
+### Fixed
+
+- `/vscode/gallery/{namespace}/{extension}/latest` is cached under one key whatever the case of the names in the request, so a differently-cased URL, as VSCodium builds from the manifest, no longer serves the previous version for up to an hour after a publish ([#2522](https://github.com/eclipse-openvsx/openvsx/issues/2522))
+
 ### Dependencies
 
 - Bump Netty to 4.2.22.Final
