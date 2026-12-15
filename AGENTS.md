@@ -67,6 +67,9 @@ with user-visible behaviour is incomplete without its entry.
   `chore:`, `docs:`, `test:`, `style:`, `build:`, or `ci:`.
 - Keep the commit body short: state what changed and why, not a walkthrough
   of how you got there or what an earlier draft did.
+- Pull request descriptions follow `.github/pull_request_template.md`,
+  including when the pull request is opened with `gh pr create --body`;
+  remove the sections that do not apply.
 - No emojis in commits, pull requests, issues, or code. Keep prose concise,
   direct, and technical — no cheerful filler.
 - Answer a user's question before making edits or running implementation
