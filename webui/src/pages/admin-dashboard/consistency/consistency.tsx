@@ -11,7 +11,7 @@
  * SPDX-License-Identifier: EPL-2.0
  *****************************************************************************/
 
-import { FC, useState } from 'react';
+import { FC, useEffect, useState } from 'react';
 import {
     Accordion,
     AccordionDetails,
@@ -114,6 +114,13 @@ const ConsistencyCheckCard: FC<{ check: ConsistencyCheck; expanded: boolean; onT
     const fixOne = useFixConsistencyFinding(check.id);
 
     const healthy = check.currentFindingsCount === 0;
+    // A failed "Fix all" is stale once the check is healthy; don't let it resurface if findings return.
+    const { reset: resetFixAll } = fixAll;
+    useEffect(() => {
+        if (healthy) {
+            resetFixAll();
+        }
+    }, [healthy, resetFixAll]);
 
     return (
         <Box sx={{ mb: 1 }}>
@@ -175,7 +182,7 @@ const ConsistencyCheckCard: FC<{ check: ConsistencyCheck; expanded: boolean; onT
                 </AccordionDetails>
             </Accordion>
             {/* Outside the accordion because "Fix all" also works on a collapsed card. */}
-            {fixAll.isError && (
+            {!healthy && fixAll.isError && (
                 <Alert severity='error' sx={{ mt: 0.5 }}>
                     {handleError(fixAll.error)}
                 </Alert>

@@ -112,6 +112,30 @@ describe('DataConsistency', () => {
         expect(service.admin.getConsistencyFindings).not.toHaveBeenCalled();
     });
 
+    it('drops a failed "Fix all" once a refresh shows the check has no findings left', async () => {
+        const service = serviceWith({
+            getConsistencyChecks: vi
+                .fn()
+                .mockResolvedValueOnce({ checks: [CHECK] })
+                .mockResolvedValueOnce({ checks: [{ ...CHECK, currentFindingsCount: 0 }] })
+                .mockResolvedValue({ checks: [CHECK] }),
+            fixConsistencyFindings: vi.fn().mockRejectedValue({ error: 'Fix failed.', status: 500 })
+        });
+        const ue = userEvent.setup();
+        renderWithProviders(<DataConsistency />, { mainContext: { service } });
+        await screen.findByText('Extension active flag');
+        await ue.click(screen.getByRole('button', { name: 'Fix all' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Fix failed.');
+
+        await ue.click(screen.getByRole('button', { name: 'Refresh' }));
+        expect(await screen.findByText('OK')).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+        await ue.click(screen.getByRole('button', { name: 'Refresh' }));
+        expect(await screen.findByText('1 found')).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
     it('refreshes the overview on demand without triggering any server action', async () => {
         const service = serviceWith();
         const ue = userEvent.setup();
