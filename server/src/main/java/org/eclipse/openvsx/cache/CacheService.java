@@ -64,6 +64,7 @@ public class CacheService {
     public static final String GENERATOR_LATEST_EXTENSION_VERSIONS_BY_PLATFORM = "latestExtensionVersionsByPlatformCacheKeyGenerator";
     public static final String GENERATOR_FILES = "filesCacheKeyGenerator";
     public static final String GENERATOR_NAMESPACE_DETAILS_JSON = "namespaceDetailsCacheKeyGenerator";
+    public static final String GENERATOR_LATEST_EXTENSION_VERSION_VSCODE = "latestExtensionVersionVSCodeCacheKeyGenerator";
 
     private final CacheManager cacheManager;
     private final CacheManager fileCacheManager;
@@ -73,6 +74,7 @@ public class CacheService {
     private final LatestExtensionVersionsByPlatformCacheKeyGenerator latestExtensionVersionsByPlatformCacheKeyGenerator;
     private final FilesCacheKeyGenerator filesCacheKeyGenerator;
     private final NamespaceDetailsCacheKeyGenerator namespaceDetailsCacheKey;
+    private final LatestExtensionVersionVSCodeCacheKeyGenerator latestExtensionVersionVSCodeCacheKey;
     private final AfterCommitExecutor afterCommit;
 
     public CacheService(
@@ -84,6 +86,7 @@ public class CacheService {
             LatestExtensionVersionsByPlatformCacheKeyGenerator latestExtensionVersionsByPlatformCacheKeyGenerator,
             FilesCacheKeyGenerator filesCacheKeyGenerator,
             NamespaceDetailsCacheKeyGenerator namespaceDetailsCacheKey,
+            LatestExtensionVersionVSCodeCacheKeyGenerator latestExtensionVersionVSCodeCacheKey,
             AfterCommitExecutor afterCommit
     ) {
         this.cacheManager = cacheManager;
@@ -94,6 +97,7 @@ public class CacheService {
         this.latestExtensionVersionsByPlatformCacheKeyGenerator = latestExtensionVersionsByPlatformCacheKeyGenerator;
         this.filesCacheKeyGenerator = filesCacheKeyGenerator;
         this.namespaceDetailsCacheKey = namespaceDetailsCacheKey;
+        this.latestExtensionVersionVSCodeCacheKey = latestExtensionVersionVSCodeCacheKey;
         this.afterCommit = afterCommit;
     }
 
@@ -285,8 +289,7 @@ public class CacheService {
             return;
         }
 
-        var key = new SimpleKey(namespaceName, extensionName);
-        cache.evictIfPresent(key);
+        cache.evictIfPresent(latestExtensionVersionVSCodeCacheKey.generate(namespaceName, extensionName));
     }
 
     /**

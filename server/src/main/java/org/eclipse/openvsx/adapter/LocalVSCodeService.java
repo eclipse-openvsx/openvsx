@@ -365,7 +365,10 @@ public class LocalVSCodeService implements IVSCodeService {
     }
 
     @Override
-    @Cacheable(value = CacheService.CACHE_LATEST_EXTENSION_VERSION_VSCODE)
+    @Cacheable(
+            value = CacheService.CACHE_LATEST_EXTENSION_VERSION_VSCODE,
+            keyGenerator = CacheService.GENERATOR_LATEST_EXTENSION_VERSION_VSCODE
+    )
     public ExtensionQueryResult.Extension latest(String namespaceName, String extensionName) {
         if (BuiltInExtensionUtil.isBuiltIn(namespaceName)) {
             throw new NotFoundException();
