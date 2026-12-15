@@ -2,6 +2,12 @@
 
 This change log covers only the command line interface (CLI) of Open VSX.
 
+## [next] (unreleased)
+
+### Fixed
+
+- `get -o out/` on Windows saves into a new `out` directory, as `-o out\` does, instead of writing a file named `out` (#2518)
+
 ## [1.5.0] - 2026-12-10
 
 ### Fixed
