@@ -7,6 +7,7 @@ This change log covers only the command line interface (CLI) of Open VSX.
 ### Fixed
 
 - `get -o out/` on Windows saves into a new `out` directory, as `-o out\` does, instead of writing a file named `out` (#2518)
+- `publish` shows the link to the publishing documentation once after its errors, including with `--debug`, instead of after each failed target (#2525)
 
 ## [1.5.0] - 2026-12-10
 

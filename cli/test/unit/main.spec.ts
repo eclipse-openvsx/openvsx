@@ -112,6 +112,22 @@ describe('main', () => {
         expect(handleError).toHaveBeenCalledWith(true);
     });
 
+    it('shows the publishing documentation link once after the errors of all failed targets', async () => {
+        const handler = vi.fn();
+        vi.mocked(handleError).mockReturnValue(handler);
+        const linux = new Error('linux-x64 failed');
+        const win32 = new Error('win32-x64 failed');
+        vi.mocked(publish).mockResolvedValueOnce([
+            { status: 'rejected', reason: linux },
+            { status: 'rejected', reason: win32 }
+        ]);
+        run('--debug', 'publish', 'ext.vsix', '-t', 'linux-x64', 'win32-x64');
+        await vi.waitFor(() => expect(process.exit).toHaveBeenCalledWith(1));
+        expect(handler).toHaveBeenCalledWith(linux);
+        expect(handler).toHaveBeenCalledWith(win32);
+        expect(stderr.match(/Publishing-Extensions/g)).toHaveLength(1);
+    });
+
     it('passes variadic, negatable and camel-cased publish options', () => {
         run('publish', '-t', 'linux-x64', 'win32-x64', '--pre-release', '--no-dependencies', '--skip-duplicate', '-p', 'secret');
         expect(publish).toHaveBeenCalledWith(expect.objectContaining({

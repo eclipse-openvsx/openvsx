@@ -122,15 +122,15 @@ export function handleError(debug?: boolean, additionalMessage?: string, exit: b
     return reason => {
         if (reason instanceof Error && !debug) {
             console.error(`\u274c  ${reason.message}`);
-            if (additionalMessage) {
-                console.error(additionalMessage);
-            }
         } else if (typeof reason === 'string') {
             console.error(`\u274c  ${reason}`);
         } else if (reason !== undefined) {
             console.error(reason);
         } else {
             console.error('An unknown error occurred.');
+        }
+        if (additionalMessage) {
+            console.error(additionalMessage);
         }
 
         if (exit) {
