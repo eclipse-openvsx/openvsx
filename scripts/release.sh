@@ -97,10 +97,45 @@ else
     TAG="${COMPONENT}-${VERSION}"
 fi
 
-echo "Tagging repository with '${TAG}'..."
-git tag "${TAG}"
+BRANCH=$(git -C "${PROJECT_ROOT}" symbolic-ref --short -q HEAD) || { echo "Not on a branch; check out main or a maintenance branch."; exit 1; }
 
-echo "Pushing tags to origin..."
-git push --tags
+# A release candidate does not end the development cycle.
+NEXT=""
+if [[ "${VERSION}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+    # main moves on to the next minor version, a maintenance branch such as 1.3.x to the next patch.
+    if [[ "${BRANCH}" == "main" ]]; then
+        NEXT="${BASH_REMATCH[1]}.$((BASH_REMATCH[2] + 1)).0"
+    else
+        NEXT="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
+    fi
+
+    echo "Preparing the ${COMPONENT} ${NEXT} development cycle..."
+    perl -0pi -e 's/^## \[/## [next] (unreleased)\n\n## [/m' "${PROJECT_ROOT}/${CHANGELOG}"
+    case "${COMPONENT}" in
+        "cli"|"webui")
+            DEV_FILE="${COMPONENT}/package.json"
+            perl -0pi -e "s/\"version\": \"\\Q${VERSION}\\E\"/\"version\": \"${NEXT}-dev.0\"/" "${PROJECT_ROOT}/${DEV_FILE}"
+            ;;
+        "openvsx")
+            DEV_FILE="server/src/dev/resources/application.yml"
+            perl -0pi -e "s/^(  registry:\\n    version: )'[^']*'/\${1}'v${NEXT}-dev'/m" "${PROJECT_ROOT}/${DEV_FILE}"
+            ;;
+    esac
+    if git -C "${PROJECT_ROOT}" diff --quiet -- "${DEV_FILE}"; then
+        git -C "${PROJECT_ROOT}" checkout -q -- "${CHANGELOG}"
+        echo "${DEV_FILE}: could not set the development version ${NEXT}; nothing was tagged."
+        exit 1
+    fi
+fi
+
+echo "Tagging repository with '${TAG}'..."
+git -C "${PROJECT_ROOT}" tag "${TAG}"
+
+if [ -n "${NEXT}" ]; then
+    git -C "${PROJECT_ROOT}" commit -q -m "chore: open the ${COMPONENT} ${NEXT} development cycle" -- "${CHANGELOG}" "${DEV_FILE}"
+fi
+
+echo "Pushing '${TAG}' and '${BRANCH}' to origin..."
+git -C "${PROJECT_ROOT}" push --atomic origin "refs/heads/${BRANCH}" "refs/tags/${TAG}"
 
 echo "Done."

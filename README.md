@@ -40,6 +40,8 @@ See the [openvsx Wiki](https://github.com/eclipse-openvsx/openvsx/wiki) for docu
 
 To run your own registry, see [Deploying Open VSX](doc/deployment.md) for the deployment options and the reverse proxy setup, [Open VSX Configuration Properties](doc/configuration.md) for the properties the server understands, [Admin Roles and Permissions](doc/permissions.md) for what an admin role or permission grants, and [Mirror Mode](doc/mirror.md) for running it as a copy of another registry.
 
+Maintainers release the CLI, the web UI library and the server as described in [Releasing Open VSX](doc/releasing.md).
+
 ## Development
 
 - The easiest way to get a development environment for this project is to open it in [Gitpod](https://gitpod.io/).
