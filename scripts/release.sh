@@ -98,6 +98,10 @@ else
 fi
 
 BRANCH=$(git -C "${PROJECT_ROOT}" symbolic-ref --short -q HEAD) || { echo "Not on a branch; check out main or a maintenance branch."; exit 1; }
+if git -C "${PROJECT_ROOT}" rev-parse -q --verify "refs/tags/${TAG}" > /dev/null; then
+    echo "Tag '${TAG}' already exists."
+    exit 1
+fi
 
 # A release candidate does not end the development cycle.
 NEXT=""
@@ -114,15 +118,18 @@ if [[ "${VERSION}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
     case "${COMPONENT}" in
         "cli"|"webui")
             DEV_FILE="${COMPONENT}/package.json"
+            DEV_VERSION="\"version\": \"${NEXT}-dev.0\""
             perl -0pi -e "s/\"version\": \"\\Q${VERSION}\\E\"/\"version\": \"${NEXT}-dev.0\"/" "${PROJECT_ROOT}/${DEV_FILE}"
             ;;
         "openvsx")
             DEV_FILE="server/src/dev/resources/application.yml"
+            DEV_VERSION="version: 'v${NEXT}-dev'"
             perl -0pi -e "s/^(  registry:\\n    version: )'[^']*'/\${1}'v${NEXT}-dev'/m" "${PROJECT_ROOT}/${DEV_FILE}"
             ;;
     esac
-    if git -C "${PROJECT_ROOT}" diff --quiet -- "${DEV_FILE}"; then
-        git -C "${PROJECT_ROOT}" checkout -q -- "${CHANGELOG}"
+    # The file may already hold this version, e.g. after a patch release from main.
+    if ! grep -qF "${DEV_VERSION}" "${PROJECT_ROOT}/${DEV_FILE}"; then
+        git -C "${PROJECT_ROOT}" checkout -q -- "${CHANGELOG}" "${DEV_FILE}"
         echo "${DEV_FILE}: could not set the development version ${NEXT}; nothing was tagged."
         exit 1
     fi
