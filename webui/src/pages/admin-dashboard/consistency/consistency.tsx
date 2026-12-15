@@ -114,13 +114,15 @@ const ConsistencyCheckCard: FC<{ check: ConsistencyCheck; expanded: boolean; onT
     const fixOne = useFixConsistencyFinding(check.id);
 
     const healthy = check.currentFindingsCount === 0;
-    // A failed "Fix all" is stale once the check is healthy; don't let it resurface if findings return.
+    // A failed fix is stale once the check is healthy; don't let it resurface if findings return.
     const { reset: resetFixAll } = fixAll;
+    const { reset: resetFixOne } = fixOne;
     useEffect(() => {
         if (healthy) {
             resetFixAll();
+            resetFixOne();
         }
-    }, [healthy, resetFixAll]);
+    }, [healthy, resetFixAll, resetFixOne]);
 
     return (
         <Box sx={{ mb: 1 }}>
@@ -152,7 +154,7 @@ const ConsistencyCheckCard: FC<{ check: ConsistencyCheck; expanded: boolean; onT
                     </Box>
                 </AccordionSummary>
                 <AccordionDetails>
-                    {fixOne.isError && <Alert severity='error'>{handleError(fixOne.error)}</Alert>}
+                    {!healthy && fixOne.isError && <Alert severity='error'>{handleError(fixOne.error)}</Alert>}
                     {error && <Alert severity='error'>{handleError(error)}</Alert>}
 
                     {!error &&
