@@ -113,6 +113,15 @@ if [[ "${VERSION}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
         NEXT="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
     fi
 
+    # The next cycle is opened by a pull request, so releasing needs no push access to the branch.
+    PR_BRANCH="release/open-${COMPONENT}-${NEXT}"
+    command -v gh > /dev/null || { echo "gh is needed to open the pull request for the next development cycle."; exit 1; }
+    if git -C "${PROJECT_ROOT}" rev-parse -q --verify "refs/heads/${PR_BRANCH}" > /dev/null \
+        || git -C "${PROJECT_ROOT}" ls-remote --exit-code --heads origin "${PR_BRANCH}" > /dev/null; then
+        echo "Branch '${PR_BRANCH}' already exists; delete it first."
+        exit 1
+    fi
+
     echo "Preparing the ${COMPONENT} ${NEXT} development cycle..."
     perl -0pi -e 's/^## \[/## [next] (unreleased)\n\n## [/m' "${PROJECT_ROOT}/${CHANGELOG}"
     case "${COMPONENT}" in
@@ -138,11 +147,18 @@ fi
 echo "Tagging repository with '${TAG}'..."
 git -C "${PROJECT_ROOT}" tag "${TAG}"
 
-if [ -n "${NEXT}" ]; then
-    git -C "${PROJECT_ROOT}" commit -q -m "chore: open the ${COMPONENT} ${NEXT} development cycle" -- "${CHANGELOG}" "${DEV_FILE}"
-fi
+echo "Pushing '${TAG}' to origin..."
+git -C "${PROJECT_ROOT}" push origin "refs/tags/${TAG}"
 
-echo "Pushing '${TAG}' and '${BRANCH}' to origin..."
-git -C "${PROJECT_ROOT}" push --atomic origin "refs/heads/${BRANCH}" "refs/tags/${TAG}"
+if [ -n "${NEXT}" ]; then
+    TITLE="chore: open the ${COMPONENT} ${NEXT} development cycle"
+    echo "Opening a pull request for the ${COMPONENT} ${NEXT} development cycle..."
+    git -C "${PROJECT_ROOT}" switch -q -c "${PR_BRANCH}"
+    git -C "${PROJECT_ROOT}" commit -q -m "${TITLE}" -- "${CHANGELOG}" "${DEV_FILE}"
+    git -C "${PROJECT_ROOT}" switch -q "${BRANCH}"
+    git -C "${PROJECT_ROOT}" push -q origin "refs/heads/${PR_BRANCH}"
+    (cd "${PROJECT_ROOT}" && gh pr create --base "${BRANCH}" --head "${PR_BRANCH}" --title "${TITLE}" \
+        --body "Opens the next development cycle after ${TAG}: an empty \`[next]\` section in \`${CHANGELOG}\` and the development version in \`${DEV_FILE}\`.")
+fi
 
 echo "Done."

@@ -19,13 +19,16 @@ component's change log section.
 Releases of the current version line are made from `main`. Patch releases of an older line are made
 from its maintenance branch, such as `1.3.x`.
 
-1. Make a commit `chore: prepare for <component> X.Y.Z release` that
+1. Merge a commit `chore: prepare for <component> X.Y.Z release` that
    - renames `## [next] (unreleased)` in the component's `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD`,
    - for `cli` and `webui`, sets `version` in its `package.json` to `X.Y.Z`,
    - for `openvsx`, changes every `Unreleased` compatibility in
      [`doc/configuration.md`](configuration.md) to `Since X.Y.Z`.
 2. Run `scripts/release.sh <cli|webui|openvsx> X.Y.Z` on that commit, with no uncommitted changes.
+   It needs [`gh`](https://cli.github.com), logged in, and permission to push tags and branches.
 3. Check that the workflow passed and that the npm package, images and GitHub release are there.
+4. Merge the pull request that opens the next development cycle (see below), before other pull
+   requests add change log entries.
 
 `release.sh` refuses to release while
 
@@ -34,16 +37,19 @@ from its maintenance branch, such as `1.3.x`.
 - for `openvsx`, a dependency override in `server/build.gradle` is behind the Spring Boot BOM
   (`server/scripts/dependency-override-check.sh`; needs [jbang](https://www.jbang.dev)) or
   `doc/configuration.md` marks a property as `Unreleased`,
-- there are uncommitted changes, or `HEAD` is not a branch.
+- there are uncommitted changes, `HEAD` is not a branch, or the tag or the pull request branch
+  `release/open-<component>-<next version>` already exists.
 
-It then tags the commit and opens the next development cycle in a second commit,
-`chore: open the <component> X.Y+1.0 development cycle` (X.Y.Z+1 on a maintenance branch), which
+It then tags the commit, pushes the tag, and opens a pull request against the release branch with
+the commit `chore: open the <component> X.Y+1.0 development cycle` (X.Y.Z+1 on a maintenance
+branch), which
 
 - adds an empty `## [next] (unreleased)` section to the change log,
 - sets the `cli` or `webui` `package.json` version to `X.Y+1.0-dev.0`, or the server's
   `ovsx.registry.version` in `server/src/dev/resources/application.yml` to `vX.Y+1.0-dev`.
 
-Finally it pushes the branch and the tag together; if either is rejected, neither is pushed.
+The local branch `release/open-<component>-<next version>` can be deleted once that pull request is
+merged.
 
 ## Release candidates
 
