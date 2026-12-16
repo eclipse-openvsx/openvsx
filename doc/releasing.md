@@ -55,9 +55,9 @@ merged.
 
 A `cli` or `webui` version with an `-rc` suffix, such as `scripts/release.sh cli 1.6.0-rc1`, is
 published to npm under the `next` dist-tag, without a GitHub release. The server has no candidates:
-any `v*` tag is a full release. The same checks apply, so the `package.json` version and
-the latest change log heading must name the candidate. The script only tags it: a candidate does not
-open a new development cycle.
+any `v*` tag is a full release. The same checks apply, so the `package.json` version must name the
+candidate and the change log must not start with `[next]`. The script only tags it: a candidate does
+not open a new development cycle.
 
 ## After a server release
 

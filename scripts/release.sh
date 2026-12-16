@@ -116,6 +116,8 @@ if [[ "${VERSION}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
     # The next cycle is opened by a pull request, so releasing needs no push access to the branch.
     PR_BRANCH="release/open-${COMPONENT}-${NEXT}"
     command -v gh > /dev/null || { echo "gh is needed to open the pull request for the next development cycle."; exit 1; }
+    # Checked before the tag is pushed: once it is, a rerun stops at the existing tag.
+    gh auth status > /dev/null 2>&1 || { echo "gh is not logged in; run 'gh auth login' first."; exit 1; }
     if git -C "${PROJECT_ROOT}" rev-parse -q --verify "refs/heads/${PR_BRANCH}" > /dev/null \
         || git -C "${PROJECT_ROOT}" ls-remote --exit-code --heads origin "${PR_BRANCH}" > /dev/null; then
         echo "Branch '${PR_BRANCH}' already exists; delete it first."

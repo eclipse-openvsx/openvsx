@@ -50,8 +50,9 @@ with user-visible behaviour is incomplete without its entry.
   `### Changed`, `### Fixed`, `### Removed` or `### Dependencies`. Read the
   whole section first and append to an existing subsection; add one only if
   it is missing.
-- A release commit renames that heading to `## [vX.Y.Z] - YYYY-MM-DD` and
-  opens a new `[next]`; don't do that yourself. Released sections are
+- A release's prepare commit renames that heading to `## [X.Y.Z] - YYYY-MM-DD`,
+  and `scripts/release.sh` opens a new `[next]` in a pull request; don't do
+  either yourself (see `doc/releasing.md`). Released sections are
   immutable.
 - **Never describe a change against something that is itself unreleased.** If
   your work modifies behaviour introduced by an entry under `[next]`, edit
