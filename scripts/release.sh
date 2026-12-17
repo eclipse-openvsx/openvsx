@@ -44,6 +44,11 @@ if ! [[ "${COMPONENTS[*]}" =~ ${COMPONENT} ]]; then
     exit 1
 fi
 
+# gh opens the pull request for the next development cycle; checked before anything else, as a
+# failure after the tag is pushed leaves a rerun stopping at the existing tag.
+command -v gh > /dev/null || { echo "gh (https://cli.github.com) is required but was not found."; exit 1; }
+gh auth status > /dev/null 2>&1 || { echo "gh is not logged in; run 'gh auth login' first."; exit 1; }
+
 case "${COMPONENT}" in
     "cli")
         CHANGELOG="cli/CHANGELOG.md"
@@ -115,9 +120,6 @@ if [[ "${VERSION}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
 
     # The next cycle is opened by a pull request, so releasing needs no push access to the branch.
     PR_BRANCH="release/open-${COMPONENT}-${NEXT}"
-    command -v gh > /dev/null || { echo "gh is needed to open the pull request for the next development cycle."; exit 1; }
-    # Checked before the tag is pushed: once it is, a rerun stops at the existing tag.
-    gh auth status > /dev/null 2>&1 || { echo "gh is not logged in; run 'gh auth login' first."; exit 1; }
     if git -C "${PROJECT_ROOT}" rev-parse -q --verify "refs/heads/${PR_BRANCH}" > /dev/null \
         || git -C "${PROJECT_ROOT}" ls-remote --exit-code --heads origin "${PR_BRANCH}" > /dev/null; then
         echo "Branch '${PR_BRANCH}' already exists; delete it first."
