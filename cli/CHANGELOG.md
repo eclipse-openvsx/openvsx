@@ -11,7 +11,7 @@ This change log covers only the command line interface (CLI) of Open VSX.
 
 ### Dependencies
 
-- Bump vite from 8.3.5 to 8.4.2 ([GHSA-p4f5-76q4-ffq7](https://osv.dev/vulnerability/GHSA-p4f5-76q4-ffq7))
+- Bump vite from 8.3.5 to 8.3.8 ([GHSA-p4f5-76q4-ffq7](https://osv.dev/vulnerability/GHSA-p4f5-76q4-ffq7))
 
 ## [1.5.0] - 2026-12-10
 
