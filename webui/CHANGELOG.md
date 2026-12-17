@@ -7,7 +7,8 @@ This change log covers only the frontend library (webui) of Open VSX.
 ### Added
 
 - The generate access token dialog lets the user choose the token's expiration when the server expires tokens, preselecting the server's configured lifetime; `UserData.tokenExpirationDays`, `UserData.tokenExpirationDefaultDays` and the `expiresInDays` scope option of `createAccessToken` carry it
-- The generate access token dialog requires choosing the token's access (read only, publish only, or read and write), and the token list marks read only and publish only tokens
+- The generate access token dialog requires choosing the token's access (read only, publish only, or read and write), and the token list shows each token's access, scope and dates on one line
+- The token list highlights the expiry of a token that expires within 7 days, and lists tokens past their expiry in a separate "Expired" section with their description struck through
 - The generate access token dialog groups its fields into Permissions, Namespace and extension, and Expiration sections, and ends with a summary of what the token will be able to do, where, and when it expires
 - The generate access token dialog shows the server's `UserData.tokenCreationMessage` as an info message, and the access tokens page shows `UserData.tokenPageMessage` in place of its own description, both with links opening in a new tab, and `UserData.tokenPagePromo` in a highlighted box; `SanitizedMarkdown` takes `linksInNewTab` for this
 

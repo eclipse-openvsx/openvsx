@@ -12,7 +12,7 @@
  ********************************************************************************/
 
 import { describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../../../support/test-providers';
 import { MainContext } from '../../../../../src/context';
@@ -153,13 +153,13 @@ describe('UserSettingsTokens — token scope', () => {
     it('shows the namespace scope', async () => {
         renderTokens({}, [{ ...token, scopeNamespace: 'foo' }]);
 
-        expect(await screen.findByText('Scope: foo')).toBeInTheDocument();
+        expect(await screen.findByText(/Created/)).toHaveTextContent(/^foo · Created/);
     });
 
     it('shows the extension scope as namespace.extension', async () => {
         renderTokens({}, [{ ...token, scopeNamespace: 'foo', scopeExtension: 'bar' }]);
 
-        expect(await screen.findByText('Scope: foo.bar')).toBeInTheDocument();
+        expect(await screen.findByText(/Created/)).toHaveTextContent(/^foo\.bar · Created/);
     });
 
     it('describes the tokens in its own words unless the server sends a message', async () => {
@@ -202,23 +202,76 @@ describe('UserSettingsTokens — token scope', () => {
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 
-    it('marks a publish only token, with its scope if it has one', async () => {
-        renderTokens({}, [{ ...token, access: 'publishOnly', scopeNamespace: 'foo' }]);
+    it("leads each token's details with its access, then its scope if it has one", async () => {
+        renderTokens({}, [
+            { ...token, access: 'publishOnly', scopeNamespace: 'foo' },
+            { ...token, id: 2, access: 'readOnly' },
+            { ...token, id: 3, access: 'readWrite' }
+        ]);
 
-        expect(await screen.findByText('Scope: foo · Publish only')).toBeInTheDocument();
+        const details = await screen.findAllByText(/Created/);
+        expect(details[0]).toHaveTextContent(/^Publish only · foo · Created/);
+        expect(details[1]).toHaveTextContent(/^Read only · Created/);
+        expect(details[2]).toHaveTextContent(/^Read and write · Created/);
     });
 
-    it('marks a read only token that has no scope', async () => {
-        renderTokens({}, [{ ...token, access: 'readOnly' }]);
+    it('shows when the token was created, last used and expires on one line', async () => {
+        renderTokens({}, [
+            { ...token, accessedTimestamp: '2026-02-01T00:00:00Z', expiresTimestamp: '2999-01-01T00:00:00Z' }
+        ]);
 
-        expect(await screen.findByText('Read only')).toBeInTheDocument();
+        expect(await screen.findByText(/Created/)).toHaveTextContent(/^Created .+ · Last used .+ · Expires .+$/);
     });
 
-    it('shows neither for an unrestricted token', async () => {
-        renderTokens({}, [{ ...token, access: 'readWrite' }]);
+    it('highlights the expiry of a token that expires within a week', async () => {
+        const inDays = (days: number) => new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+        renderTokens({}, [
+            { ...token, expiresTimestamp: inDays(3) },
+            { ...token, id: 2, expiresTimestamp: inDays(30) }
+        ]);
+
+        const [soon, later] = await screen.findAllByText(/^Expires/);
+        expect(soon).toHaveTextContent('Expires in 3 days');
+        expect(getComputedStyle(soon).color).not.toBe(getComputedStyle(later).color);
+        expect(getComputedStyle(later).color).toBe(getComputedStyle(screen.getAllByText(/Created/)[1]).color);
+        expect(within(soon).getByTestId('AccessTimeIcon')).toBeInTheDocument();
+        expect(within(later).queryByTestId('AccessTimeIcon')).not.toBeInTheDocument();
+        screen
+            .getAllByText('publishing token')
+            .forEach(name => expect(name).not.toHaveStyle({ textDecoration: 'line-through' }));
+    });
+
+    it('marks a token past its expiry as expired', async () => {
+        renderTokens({}, [{ ...token, expiresTimestamp: '2020-01-01T00:00:00Z' }]);
+
+        const expired = await screen.findByRole('region', { name: 'Expired' });
+        expect(within(expired).getByText('Expired', { selector: 'span' })).toBeInTheDocument();
+        expect(screen.queryByText(/Expires/)).not.toBeInTheDocument();
+        expect(screen.getByText('publishing token')).toHaveStyle({ textDecoration: 'line-through' });
+    });
+
+    it('lists expired tokens in their own section, apart from the usable ones', async () => {
+        renderTokens({}, [
+            { ...token, description: 'old token', expiresTimestamp: '2020-01-01T00:00:00Z' },
+            { ...token, id: 2, description: 'current token', expiresTimestamp: '2999-01-01T00:00:00Z' }
+        ]);
+
+        const expired = await screen.findByRole('region', { name: 'Expired' });
+        expect(within(expired).getByText('old token')).toBeInTheDocument();
+        expect(within(expired).queryByText('current token')).not.toBeInTheDocument();
+        expect(screen.getByText('current token')).toBeInTheDocument();
+    });
+
+    it('shows no expired section while no token has expired', async () => {
+        renderTokens();
 
         await screen.findByText('publishing token');
-        expect(screen.queryByText(/Scope:/)).not.toBeInTheDocument();
-        expect(screen.queryByText(/only|Read and write/)).not.toBeInTheDocument();
+        expect(screen.queryByRole('region', { name: 'Expired' })).not.toBeInTheDocument();
+    });
+
+    it('says an unused token without expiration never expires', async () => {
+        renderTokens();
+
+        expect(await screen.findByText(/Created/)).toHaveTextContent(/^Created .+ · Never expires$/);
     });
 });

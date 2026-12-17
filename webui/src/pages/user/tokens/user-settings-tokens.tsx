@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: EPL-2.0
  ********************************************************************************/
 
-import { FunctionComponent, ReactNode, useContext, useState } from 'react';
+import { FunctionComponent, ReactNode, useContext, useId, useState } from 'react';
 import {
     Alert,
     AlertTitle,
@@ -24,19 +24,17 @@ import {
 } from '@mui/material';
 import { styled } from '@mui/material/styles';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
-import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined';
 import { Link as RouteLink } from 'react-router';
 import { DelayedLoadIndicator } from '../../../components/delayed-load-indicator';
 import { SanitizedMarkdown } from '../../../components/sanitized-markdown';
-import { Timestamp } from '../../../components/timestamp';
 import { PersonalAccessToken } from '../../../extension-registry-types';
 import { MainContext } from '../../../context';
-import { DeleteIconButton } from '../../../components/delete-icon-button';
 import { DetailsCard } from '../../../components/details-card';
 import { GenerateAccessTokenDialog } from './generate-access-token-dialog';
 import { useAccessTokens, useDeleteAccessToken, useDeleteAllAccessTokens } from './use-access-tokens';
-import { ACCESS_TOKEN_ACCESS } from './access-token-access';
-import { EmptyPlaceholder, IconTile } from '../settings/settings-primitives';
+import { AccessTokenRow } from './access-token-row';
+import { isExpired } from './access-token-expiry';
+import { EmptyPlaceholder, SettingsSectionTitle } from '../settings/settings-primitives';
 import { SettingsHeader } from '../settings/settings-header';
 import { UserSettingsRoutes } from '../user-settings-routes';
 
@@ -57,12 +55,9 @@ const deletePrompt = (target: DeleteTarget) =>
               confirmLabel: 'Revoke'
           };
 
-const TokenRow = styled(Box)({
-    display: 'flex',
-    alignItems: 'center',
-    gap: '1rem',
-    padding: '1.125rem 1.25rem'
-});
+const ExpiredTitle = styled(SettingsSectionTitle)({
+    marginTop: '1.75rem'
+}) as typeof SettingsSectionTitle;
 
 export const UserSettingsTokens: FunctionComponent = () => {
     const { user, pageSettings } = useContext(MainContext);
@@ -82,64 +77,17 @@ export const UserSettingsTokens: FunctionComponent = () => {
         }
     };
 
-    const renderToken = (token: PersonalAccessToken): ReactNode => {
-        // a read and write token is the unrestricted one, so only a restriction is worth a mention
-        const restricted = token.access !== undefined && token.access !== 'readWrite';
-        return (
-            <TokenRow key={'token:' + token.id}>
-                <IconTile sx={{ width: '2.25rem', height: '2.25rem' }}>
-                    <KeyOutlinedIcon sx={{ fontSize: '1.0625rem' }} />
-                </IconTile>
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Typography
-                        noWrap
-                        sx={{
-                            fontSize: '0.90625rem',
-                            fontWeight: 600
-                        }}>
-                        {token.description}
-                    </Typography>
-                    {token.scopeNamespace || restricted ? (
-                        <Typography sx={{ fontSize: '0.78125rem', color: 'text.disabled', mt: '0.125rem' }}>
-                            {[
-                                token.scopeNamespace
-                                    ? `Scope: ${token.scopeNamespace}${token.scopeExtension ? `.${token.scopeExtension}` : ''}`
-                                    : undefined,
-                                restricted ? ACCESS_TOKEN_ACCESS[token.access!].label : undefined
-                            ]
-                                .filter(Boolean)
-                                .join(' · ')}
-                        </Typography>
-                    ) : null}
-                    <Typography sx={{ fontSize: '0.78125rem', color: 'text.disabled', mt: '0.125rem' }}>
-                        Expires{' '}
-                        {token.expiresTimestamp ? (
-                            <Timestamp value={token.expiresTimestamp} isFutureTime={true} />
-                        ) : (
-                            'never'
-                        )}
-                    </Typography>
-                    <Typography sx={{ fontSize: '0.75rem', color: 'text.disabled', mt: '0.125rem' }}>
-                        Created <Timestamp value={token.createdTimestamp} />
-                        {/* Only stamped by the server once the token has been used to publish. */}
-                        {token.accessedTimestamp ? (
-                            <>
-                                {' '}
-                                &middot; Last used <Timestamp value={token.accessedTimestamp} />
-                            </>
-                        ) : null}
-                    </Typography>
-                </Box>
-                <DeleteIconButton
-                    title='Revoke token'
-                    aria-label={token.description ? `Revoke token ${token.description}` : 'Revoke token'}
-                    sx={{ flexShrink: 0 }}
-                    onClick={() => setDeleteTarget(token)}
-                    disabled={loading}
-                />
-            </TokenRow>
-        );
-    };
+    const activeTokens = tokens.filter(token => !isExpired(token));
+    const expiredTokens = tokens.filter(isExpired);
+    const expiredTitleId = useId();
+    const renderRow = (token: PersonalAccessToken): ReactNode => (
+        <AccessTokenRow
+            key={'token:' + token.id}
+            token={token}
+            disabled={loading}
+            onRevoke={() => setDeleteTarget(token)}
+        />
+    );
 
     const description = user?.tokenPageMessage ? (
         <Box sx={{ '& p': { my: 0 } }}>
@@ -206,11 +154,16 @@ export const UserSettingsTokens: FunctionComponent = () => {
                 </Alert>
             )}
             <DelayedLoadIndicator loading={loading} />
-            {tokens.length > 0 ? (
-                <DetailsCard>{tokens.map(token => renderToken(token))}</DetailsCard>
-            ) : !loading ? (
-                <EmptyPlaceholder>You currently have no tokens.</EmptyPlaceholder>
-            ) : null}
+            {activeTokens.length > 0 && <DetailsCard>{activeTokens.map(renderRow)}</DetailsCard>}
+            {expiredTokens.length > 0 && (
+                <section aria-labelledby={expiredTitleId}>
+                    <ExpiredTitle id={expiredTitleId} component='h3'>
+                        Expired
+                    </ExpiredTitle>
+                    <DetailsCard>{expiredTokens.map(renderRow)}</DetailsCard>
+                </section>
+            )}
+            {tokens.length === 0 && !loading && <EmptyPlaceholder>You currently have no tokens.</EmptyPlaceholder>}
             {deleteTarget ? (
                 <DeleteTokenDialog
                     target={deleteTarget}
