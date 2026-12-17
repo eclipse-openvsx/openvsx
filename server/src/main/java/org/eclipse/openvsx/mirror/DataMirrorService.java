@@ -182,7 +182,13 @@ public class DataMirrorService {
     public String getOrAddAccessTokenValue(UserData user, String description) {
         var token = repositories.findPersonalAccessToken(user, description);
         return token == null
-                ? tokens.createLongLivedAccessToken(user, description, null, null, false).getValue()
+                ? tokens.createLongLivedAccessToken(
+                        user,
+                        description,
+                        null,
+                        null,
+                        PersonalAccessTokenAccess.READ_WRITE,
+                        null).getValue()
                 : token.getValue();
     }
 

@@ -162,7 +162,12 @@ const Markdown = styled('div')(({ theme }: { theme: Theme }) => ({
     }
 }));
 
-export const SanitizedMarkdown: FunctionComponent<SanitizedMarkdownProps> = ({ content, sanitize, linkify }) => {
+export const SanitizedMarkdown: FunctionComponent<SanitizedMarkdownProps> = ({
+    content,
+    sanitize,
+    linkify,
+    linksInNewTab
+}) => {
     const markdownIt = new MarkdownIt({
         html: true,
         linkify: true,
@@ -192,7 +197,16 @@ export const SanitizedMarkdown: FunctionComponent<SanitizedMarkdownProps> = ({ c
     }, []);
 
     const renderedMd = markdownIt.render(content);
-    const sanitized = sanitize === undefined || sanitize ? DOMPurify.sanitize(renderedMd) : renderedMd;
+    let sanitized = sanitize === undefined || sanitize ? DOMPurify.sanitize(renderedMd) : renderedMd;
+    if (linksInNewTab) {
+        // set after sanitizing so raw HTML links are covered too, and DOMPurify cannot drop the target
+        const doc = new DOMParser().parseFromString(sanitized, 'text/html');
+        doc.querySelectorAll('a[href]').forEach(a => {
+            a.setAttribute('target', '_blank');
+            a.setAttribute('rel', 'noopener noreferrer');
+        });
+        sanitized = doc.body.innerHTML;
+    }
 
     return <Markdown dangerouslySetInnerHTML={{ __html: sanitized }} />;
 };
@@ -201,4 +215,6 @@ export interface SanitizedMarkdownProps {
     content: string;
     sanitize?: boolean;
     linkify?: boolean;
+    /** Opens every link in a new tab, for text shown where leaving the page would lose the user's work. */
+    linksInNewTab?: boolean;
 }

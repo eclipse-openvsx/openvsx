@@ -27,6 +27,7 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined';
 import { Link as RouteLink } from 'react-router';
 import { DelayedLoadIndicator } from '../../../components/delayed-load-indicator';
+import { SanitizedMarkdown } from '../../../components/sanitized-markdown';
 import { Timestamp } from '../../../components/timestamp';
 import { PersonalAccessToken } from '../../../extension-registry-types';
 import { MainContext } from '../../../context';
@@ -34,7 +35,7 @@ import { DeleteIconButton } from '../../../components/delete-icon-button';
 import { DetailsCard } from '../../../components/details-card';
 import { GenerateAccessTokenDialog } from './generate-access-token-dialog';
 import { useAccessTokens, useDeleteAccessToken, useDeleteAllAccessTokens } from './use-access-tokens';
-import { TrustedPublishingPromo } from '../trusted-publishing/trusted-publishing-promo';
+import { ACCESS_TOKEN_ACCESS } from './access-token-access';
 import { EmptyPlaceholder, IconTile } from '../settings/settings-primitives';
 import { SettingsHeader } from '../settings/settings-header';
 import { UserSettingsRoutes } from '../user-settings-routes';
@@ -82,6 +83,8 @@ export const UserSettingsTokens: FunctionComponent = () => {
     };
 
     const renderToken = (token: PersonalAccessToken): ReactNode => {
+        // a read and write token is the unrestricted one, so only a restriction is worth a mention
+        const restricted = token.access !== undefined && token.access !== 'readWrite';
         return (
             <TokenRow key={'token:' + token.id}>
                 <IconTile sx={{ width: '2.25rem', height: '2.25rem' }}>
@@ -96,13 +99,13 @@ export const UserSettingsTokens: FunctionComponent = () => {
                         }}>
                         {token.description}
                     </Typography>
-                    {token.scopeNamespace || token.publishingOnly ? (
+                    {token.scopeNamespace || restricted ? (
                         <Typography sx={{ fontSize: '0.78125rem', color: 'text.disabled', mt: '0.125rem' }}>
                             {[
                                 token.scopeNamespace
                                     ? `Scope: ${token.scopeNamespace}${token.scopeExtension ? `.${token.scopeExtension}` : ''}`
                                     : undefined,
-                                token.publishingOnly ? 'Publishing only' : undefined
+                                restricted ? ACCESS_TOKEN_ACCESS[token.access!].label : undefined
                             ]
                                 .filter(Boolean)
                                 .join(' · ')}
@@ -138,6 +141,14 @@ export const UserSettingsTokens: FunctionComponent = () => {
         );
     };
 
+    const description = user?.tokenPageMessage ? (
+        <Box sx={{ '& p': { my: 0 } }}>
+            <SanitizedMarkdown content={user.tokenPageMessage} linkify={false} linksInNewTab />
+        </Box>
+    ) : (
+        'Personal access tokens let you publish extensions from the command line. Treat them like passwords.'
+    );
+
     const agreement = user?.publisherAgreement;
     if (agreement && agreement.status !== 'signed') {
         const publisherAgreementContact = pageSettings?.publisherAgreement?.email;
@@ -146,10 +157,7 @@ export const UserSettingsTokens: FunctionComponent = () => {
 
         return (
             <Box>
-                <SettingsHeader
-                    title='Access Tokens'
-                    description='Personal access tokens let you publish extensions from the command line. Treat them like passwords.'
-                />
+                <SettingsHeader title='Access Tokens' description={description} />
                 <Alert severity='warning'>
                     <AlertTitle sx={{ fontWeight: 700 }}>Publisher agreement required</AlertTitle>
                     {agreement.status === 'revoked'
@@ -178,7 +186,7 @@ export const UserSettingsTokens: FunctionComponent = () => {
         <Box>
             <SettingsHeader
                 title='Access Tokens'
-                description='Personal access tokens let you publish extensions from the command line. Treat them like passwords.'
+                description={description}
                 actions={
                     <>
                         <Button
@@ -192,9 +200,11 @@ export const UserSettingsTokens: FunctionComponent = () => {
                     </>
                 }
             />
-            <Box mb='1.375rem'>
-                <TrustedPublishingPromo />
-            </Box>
+            {user?.tokenPagePromo && (
+                <Alert severity='info' sx={{ mt: 2, mb: '1.375rem', '& p:last-child': { mb: 0 } }}>
+                    <SanitizedMarkdown content={user.tokenPagePromo} linkify={false} />
+                </Alert>
+            )}
             <DelayedLoadIndicator loading={loading} />
             {tokens.length > 0 ? (
                 <DetailsCard>{tokens.map(token => renderToken(token))}</DetailsCard>

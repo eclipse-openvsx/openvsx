@@ -39,7 +39,6 @@ function renderTokens(
     const service = {
         getAccessTokens,
         deleteAccessToken,
-        getTrustedPublishingStatus: vi.fn().mockResolvedValue({ enabled: false, allowed: false }),
         ...serviceOverrides
     } as unknown as ExtensionRegistryService;
     renderWithProviders(<UserSettingsTokens />, {
@@ -133,6 +132,8 @@ describe('UserSettingsTokens', () => {
 
         await screen.findByText('You currently have no tokens.');
         await userEvent.click(screen.getByRole('button', { name: 'Generate new token' }));
+        await userEvent.click(screen.getByRole('combobox', { name: /^Access/ }));
+        await userEvent.click(await screen.findByRole('option', { name: 'Read and write' }));
         await userEvent.click(screen.getByRole('button', { name: 'Generate Token' }));
 
         expect(await screen.findByText('publishing token')).toBeInTheDocument();
@@ -162,23 +163,63 @@ describe('UserSettingsTokens — token scope', () => {
         expect(await screen.findByText('Scope: foo.bar')).toBeInTheDocument();
     });
 
-    it('marks a publishing only token, with its scope if it has one', async () => {
-        renderTokens({}, [{ ...token, publishingOnly: true, scopeNamespace: 'foo' }]);
+    it('describes the tokens in its own words unless the server sends a message', async () => {
+        renderTokens();
 
-        expect(await screen.findByText('Scope: foo · Publishing only')).toBeInTheDocument();
+        expect(
+            await screen.findByText(
+                'Personal access tokens let you publish extensions from the command line. Treat them like passwords.'
+            )
+        ).toBeInTheDocument();
     });
 
-    it('marks a publishing only token that has no scope', async () => {
-        renderTokens({}, [{ ...token, publishingOnly: true }]);
+    it('shows the message the server sends in place of its own description', async () => {
+        renderTokens({
+            user: { ...testUser, tokenPageMessage: 'See the [token policy](https://example.com/policy).' }
+        });
 
-        expect(await screen.findByText('Publishing only')).toBeInTheDocument();
+        const link = await screen.findByRole('link', { name: 'token policy' });
+        expect(link).toHaveAttribute('target', '_blank');
+        expect(screen.queryByText(/Treat them like passwords/)).not.toBeInTheDocument();
     });
 
-    it('shows neither for an unrestricted token', async () => {
+    it('shows the promotion the server sends', async () => {
+        renderTokens({
+            user: {
+                ...testUser,
+                tokenPagePromo: '**Skip the token**\n\n[Set up a trusted publisher](/user-settings/trusted-publishers)'
+            }
+        });
+
+        const link = await screen.findByRole('link', { name: 'Set up a trusted publisher' });
+        expect(link).toHaveAttribute('href', '/user-settings/trusted-publishers');
+        expect(screen.getByRole('alert')).toHaveTextContent('Skip the token');
+    });
+
+    it('shows no promotion when the server sends none', async () => {
         renderTokens();
 
         await screen.findByText('publishing token');
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('marks a publish only token, with its scope if it has one', async () => {
+        renderTokens({}, [{ ...token, access: 'publishOnly', scopeNamespace: 'foo' }]);
+
+        expect(await screen.findByText('Scope: foo · Publish only')).toBeInTheDocument();
+    });
+
+    it('marks a read only token that has no scope', async () => {
+        renderTokens({}, [{ ...token, access: 'readOnly' }]);
+
+        expect(await screen.findByText('Read only')).toBeInTheDocument();
+    });
+
+    it('shows neither for an unrestricted token', async () => {
+        renderTokens({}, [{ ...token, access: 'readWrite' }]);
+
+        await screen.findByText('publishing token');
         expect(screen.queryByText(/Scope:/)).not.toBeInTheDocument();
-        expect(screen.queryByText('Publishing only')).not.toBeInTheDocument();
+        expect(screen.queryByText(/only|Read and write/)).not.toBeInTheDocument();
     });
 });

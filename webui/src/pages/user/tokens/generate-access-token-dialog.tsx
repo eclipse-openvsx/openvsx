@@ -9,12 +9,15 @@
  ********************************************************************************/
 
 import { FunctionComponent, useContext, useState } from 'react';
-import { Autocomplete, Box, Button, Checkbox, FormControlLabel, FormHelperText, TextField } from '@mui/material';
+import { Alert, Autocomplete, Box, Button, MenuItem, TextField } from '@mui/material';
 import { GenerateTokenDialog } from '../../../components/generate-token-dialog';
+import { SanitizedMarkdown } from '../../../components/sanitized-markdown';
 import { MainContext } from '../../../context';
 import { useUserNamespaces } from '../namespaces/use-user-namespaces';
 import { useNamespaceExtensions } from './use-namespace-extensions';
 import { useCreateAccessToken } from './use-access-tokens';
+import { ACCESS_TOKEN_ACCESS } from './access-token-access';
+import { AccessTokenAccess } from '../../../extension-registry-types';
 
 export const GenerateAccessTokenDialog: FunctionComponent = () => {
     const { user } = useContext(MainContext);
@@ -26,7 +29,11 @@ export const GenerateAccessTokenDialog: FunctionComponent = () => {
     const [namespaceInput, setNamespaceInput] = useState('');
     const [extensionInput, setExtensionInput] = useState('');
     const { data: extensions = [], isLoading: extensionsLoading } = useNamespaceExtensions(namespace);
-    const [publishingOnly, setPublishingOnly] = useState(false);
+    // no default: what the token may do is always the user's explicit choice
+    const [access, setAccess] = useState<AccessTokenAccess | ''>('');
+    // undefined until the user picks one, so the server applies its configured lifetime exactly
+    const [expiresInDays, setExpiresInDays] = useState<number>();
+    const expirationChoices = user?.tokenExpirationDays ?? [];
     // typed text that is not a picked option would otherwise be silently dropped from the scope
     const namespaceInvalid = namespaceInput !== namespace;
     const extensionInvalid = extensionInput !== extension;
@@ -35,10 +42,19 @@ export const GenerateAccessTokenDialog: FunctionComponent = () => {
         if (!user) {
             throw new Error('Not logged in');
         }
+        if (!access) {
+            // unreachable: generating stays disabled until the access is chosen
+            throw new Error('No access chosen');
+        }
         const token = await createAccessToken({
             user,
             description,
-            scope: { namespace: namespace || undefined, extension: extension || undefined, publishingOnly }
+            scope: {
+                access,
+                namespace: namespace || undefined,
+                extension: extension || undefined,
+                expiresInDays
+            }
         });
         return token.value!;
     };
@@ -56,11 +72,46 @@ export const GenerateAccessTokenDialog: FunctionComponent = () => {
                     setExtension('');
                     setNamespaceInput('');
                     setExtensionInput('');
-                    setPublishingOnly(false);
+                    setAccess('');
+                    setExpiresInDays(undefined);
                 }}
-                canGenerate={!namespaceInvalid && !extensionInvalid}
+                canGenerate={access !== '' && !namespaceInvalid && !extensionInvalid}
                 onGenerate={handleGenerate}>
                 <Box mt={2} display='flex' flexDirection='column' gap={2}>
+                    {user?.tokenCreationMessage && (
+                        <Alert severity='info' sx={{ '& p': { my: 0 } }}>
+                            <SanitizedMarkdown content={user.tokenCreationMessage} linkify={false} linksInNewTab />
+                        </Alert>
+                    )}
+                    <TextField
+                        select
+                        required
+                        fullWidth
+                        label='Access'
+                        value={access}
+                        onChange={e => setAccess(e.target.value as AccessTokenAccess)}
+                        helperText={access ? ACCESS_TOKEN_ACCESS[access].description : 'Choose what the token may do.'}>
+                        {(Object.keys(ACCESS_TOKEN_ACCESS) as AccessTokenAccess[]).map(value => (
+                            <MenuItem key={value} value={value}>
+                                {ACCESS_TOKEN_ACCESS[value].label}
+                            </MenuItem>
+                        ))}
+                    </TextField>
+                    {expirationChoices.length > 0 && (
+                        <TextField
+                            select
+                            fullWidth
+                            label='Expiration'
+                            value={expiresInDays ?? user?.tokenExpirationDefaultDays ?? ''}
+                            onChange={e => setExpiresInDays(Number(e.target.value))}
+                            helperText='The token stops working after this many days.'>
+                            {expirationChoices.map(days => (
+                                <MenuItem key={days} value={days}>
+                                    {days} days
+                                </MenuItem>
+                            ))}
+                        </TextField>
+                    )}
                     <Autocomplete
                         fullWidth
                         options={namespaces.map(ns => ns.name)}
@@ -112,21 +163,6 @@ export const GenerateAccessTokenDialog: FunctionComponent = () => {
                             />
                         )}
                     />
-                    <Box>
-                        <FormControlLabel
-                            label='Publishing only'
-                            control={
-                                <Checkbox
-                                    checked={publishingOnly}
-                                    onChange={e => setPublishingOnly(e.target.checked)}
-                                />
-                            }
-                        />
-                        <FormHelperText>
-                            The token can only publish extensions. It cannot create namespaces, delete extensions or use
-                            administration endpoints.
-                        </FormHelperText>
-                    </Box>
                 </Box>
             </GenerateTokenDialog>
         </>

@@ -14,6 +14,7 @@ package org.eclipse.openvsx.json;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonInclude.Include;
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.jspecify.annotations.Nullable;
 
 @JsonInclude(Include.NON_NULL)
@@ -44,7 +45,8 @@ public class AccessTokenJson extends ResultJson {
 
     private String deleteTokenUrl;
 
-    private boolean publishingOnly;
+    @Schema(description = "What the token may do: readOnly, publishOnly or readWrite")
+    private String access;
 
     @Nullable
     private String scopeNamespace;
@@ -137,11 +139,11 @@ public class AccessTokenJson extends ResultJson {
         this.scopeExtension = scopeExtension;
     }
 
-    public boolean isPublishingOnly() {
-        return publishingOnly;
+    public String getAccess() {
+        return access;
     }
 
-    public void setPublishingOnly(boolean publishingOnly) {
-        this.publishingOnly = publishingOnly;
+    public void setAccess(String access) {
+        this.access = access;
     }
 }

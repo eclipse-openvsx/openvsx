@@ -25,6 +25,8 @@ import org.jobrunr.scheduling.JobRequestScheduler;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 import org.mockito.invocation.InvocationOnMock;
 import org.mockito.stubbing.Answer;
@@ -155,10 +157,35 @@ class UserAPITest {
                     u.setLoginName("test_user");
                     u.setFullName("Test User");
                     u.setHomepage("http://example.com/test");
+                    u.setTokenExpirationDays(List.of(7, 30, 90, 180, 365));
+                    u.setTokenExpirationDefaultDays(90);
                 })));
 
         // the agreement is added to what the user sees by the service
         Mockito.verify(publisherAgreements).enrichUserJson(any(), eq(userData));
+    }
+
+    @Test
+    void testLoggedInHasNoTokenCreationMessageByDefault() throws Exception {
+        mockUserData();
+        mockMvc.perform(get("/user"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tokenCreationMessage").doesNotExist())
+                .andExpect(jsonPath("$.tokenPageMessage").doesNotExist())
+                .andExpect(jsonPath("$.tokenPagePromo").doesNotExist());
+    }
+
+    @Test
+    void testLoggedInCarriesTheTokenCreationMessage() throws Exception {
+        mockUserData();
+        Mockito.doReturn("Read the token policy first.").when(accessTokenService).getCreationMessage();
+        Mockito.doReturn("Tokens are for publishing.").when(accessTokenService).getPageMessage();
+        Mockito.doReturn("Try trusted publishing.").when(accessTokenService).getPagePromo();
+        mockMvc.perform(get("/user"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tokenCreationMessage").value("Read the token policy first."))
+                .andExpect(jsonPath("$.tokenPageMessage").value("Tokens are for publishing."))
+                .andExpect(jsonPath("$.tokenPagePromo").value("Try trusted publishing."));
     }
 
     @Test
@@ -228,7 +255,7 @@ class UserAPITest {
                     var t4 = new AccessTokenJson();
                     t4.setDescription("This is token 4");
                     t4.setCreatedTimestamp("2000-01-01T10:00Z");
-                    t4.setPublishingOnly(true);
+                    t4.setAccess("publishOnly");
                     t4.setScopeNamespace("foo");
                     a.add(t4);
                 })));
@@ -253,7 +280,7 @@ class UserAPITest {
         mockUserData();
         Mockito.doReturn("foobar").when(accessTokenService).generateTokenValue(any());
         mockMvc.perform(
-                post("/user/token/create?description={description}", "This is my token")
+                post("/user/token/create?access=readWrite&description={description}", "This is my token")
                         .with(user("test_user"))
                         .with(csrf().asHeader()))
                 .andExpect(status().isCreated())
@@ -267,7 +294,7 @@ class UserAPITest {
     void testCreateAccessTokenScopedToUnknownNamespace() throws Exception {
         mockUserData();
         mockMvc.perform(
-                post("/user/token/create?namespace={namespace}", "unknown")
+                post("/user/token/create?access=readWrite&namespace={namespace}", "unknown")
                         .with(user("test_user"))
                         .with(csrf().asHeader()))
                 .andExpect(status().isNotFound());
@@ -277,7 +304,7 @@ class UserAPITest {
     void testCreateAccessTokenScopedToExtensionNeedsNamespace() throws Exception {
         mockUserData();
         mockMvc.perform(
-                post("/user/token/create?extension={extension}", "bar")
+                post("/user/token/create?access=readWrite&extension={extension}", "bar")
                         .with(user("test_user"))
                         .with(csrf().asHeader()))
                 .andExpect(status().isBadRequest());
@@ -291,7 +318,7 @@ class UserAPITest {
         Mockito.when(repositories.findNamespace("foo")).thenReturn(namespace);
         Mockito.doReturn(false).when(users).hasPublishPermission(any(), any());
         mockMvc.perform(
-                post("/user/token/create?namespace={namespace}", "foo")
+                post("/user/token/create?access=readWrite&namespace={namespace}", "foo")
                         .with(user("test_user"))
                         .with(csrf().asHeader()))
                 .andExpect(status().isForbidden());
@@ -306,7 +333,10 @@ class UserAPITest {
         Mockito.when(repositories.findNamespace("foo")).thenReturn(namespace);
         Mockito.doReturn(true).when(users).hasPublishPermission(any(), any());
         mockMvc.perform(
-                post("/user/token/create?description={description}&namespace={namespace}", "scoped", "foo")
+                post(
+                        "/user/token/create?access=readWrite&description={description}&namespace={namespace}",
+                        "scoped",
+                        "foo")
                         .with(user("test_user"))
                         .with(csrf().asHeader()))
                 .andExpect(status().isCreated())
@@ -331,7 +361,7 @@ class UserAPITest {
         Mockito.when(repositories.findExtension("bar", namespace)).thenReturn(extension);
         Mockito.doReturn(true).when(users).hasPublishPermission(any(), any());
         mockMvc.perform(
-                post("/user/token/create?namespace={namespace}&extension={extension}", "foo", "bar")
+                post("/user/token/create?access=readWrite&namespace={namespace}&extension={extension}", "foo", "bar")
                         .with(user("test_user"))
                         .with(csrf().asHeader()))
                 .andExpect(status().isCreated())
@@ -349,46 +379,101 @@ class UserAPITest {
         Mockito.when(repositories.findNamespace("foo")).thenReturn(namespace);
         Mockito.doReturn(true).when(users).hasPublishPermission(any(), any());
         mockMvc.perform(
-                post("/user/token/create?namespace={namespace}&extension={extension}", "foo", "unknown")
+                post(
+                        "/user/token/create?access=readWrite&namespace={namespace}&extension={extension}",
+                        "foo",
+                        "unknown")
                         .with(user("test_user"))
                         .with(csrf().asHeader()))
                 .andExpect(status().isNotFound());
     }
 
-    @Test
-    void testCreatePublishingOnlyAccessToken() throws Exception {
+    @ParameterizedTest
+    @CsvSource({ "readOnly,LLR", "publishOnly,LLP", "readWrite,LLT" })
+    void testCreateAccessTokenWithAccess(String access, PersonalAccessTokenType type) throws Exception {
         mockUserData();
         Mockito.doReturn("foobar").when(accessTokenService).generateTokenValue(any());
         mockMvc.perform(
-                post("/user/token/create?description={description}&publishingOnly=true", "ci")
+                post("/user/token/create?description={description}&access={access}", "ci", access)
                         .with(user("test_user"))
                         .with(csrf().asHeader()))
                 .andExpect(status().isCreated())
                 .andExpect(content().json(accessTokenJson(t -> {
                     t.setValue("foobar");
                     t.setDescription("ci");
-                    t.setPublishingOnly(true);
+                    t.setAccess(access);
                 })));
-        Mockito.verify(accessTokenService).generateTokenValue(PersonalAccessTokenType.LLP);
+        Mockito.verify(accessTokenService).generateTokenValue(type);
     }
 
     @Test
-    void testCreateAccessTokenIsNotPublishingOnlyByDefault() throws Exception {
+    void testCreateAccessTokenRequiresAccess() throws Exception {
         mockUserData();
-        Mockito.doReturn("foobar").when(accessTokenService).generateTokenValue(any());
         mockMvc.perform(
                 post("/user/token/create?description={description}", "ci")
                         .with(user("test_user"))
                         .with(csrf().asHeader()))
+                .andExpect(status().isBadRequest());
+        Mockito.verify(accessTokenService, Mockito.never()).generateTokenValue(any());
+    }
+
+    @Test
+    void testCreateAccessTokenRejectsAnUnknownAccess() throws Exception {
+        mockUserData();
+        mockMvc.perform(
+                post("/user/token/create?description={description}&access={access}", "ci", "READ_ONLY")
+                        .with(user("test_user"))
+                        .with(csrf().asHeader()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("The access must be one of readOnly, publishOnly or readWrite."));
+        Mockito.verify(accessTokenService, Mockito.never()).generateTokenValue(any());
+    }
+
+    @Test
+    void testCreateAccessTokenWithChosenExpiration() throws Exception {
+        mockUserData();
+        mockMvc.perform(
+                post("/user/token/create?access=readWrite&description={description}&expiresInDays={days}", "ci", "7")
+                        .with(user("test_user"))
+                        .with(csrf().asHeader()))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.publishingOnly").value(false));
-        Mockito.verify(accessTokenService).generateTokenValue(PersonalAccessTokenType.LLT);
+                .andExpect(jsonPath("$.expiresTimestamp").exists());
+        Mockito.verify(accessTokenService).createLongLivedAccessToken(
+                any(),
+                eq("ci"),
+                any(),
+                any(),
+                eq(PersonalAccessTokenAccess.READ_WRITE),
+                eq(7));
+    }
+
+    @Test
+    void testCreateAccessTokenRejectsAnExpirationNotOnOffer() throws Exception {
+        mockUserData();
+        mockMvc.perform(
+                post("/user/token/create?access=readWrite&description={description}&expiresInDays={days}", "ci", "1000")
+                        .with(user("test_user"))
+                        .with(csrf().asHeader()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("The expiration must be one of [7, 30, 90, 180, 365] days."));
+    }
+
+    @Test
+    void testCreateAccessTokenRejectsAnExpirationWhenTokensDoNotExpire() throws Exception {
+        mockUserData();
+        Mockito.doReturn(List.of()).when(accessTokenService).getExpirationDayChoices();
+        mockMvc.perform(
+                post("/user/token/create?access=readWrite&description={description}&expiresInDays={days}", "ci", "90")
+                        .with(user("test_user"))
+                        .with(csrf().asHeader()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Access tokens do not expire on this server."));
     }
 
     @Test
     void testCreateAccessTokenNotLoggedIn() throws Exception {
         mockMvc.perform(
-                post("/user/token/create?description={description}", "This is my token")
+                post("/user/token/create?access=readWrite&description={description}", "This is my token")
                         .with(csrf().asHeader()))
                 .andExpect(status().isUnauthorized());
     }
