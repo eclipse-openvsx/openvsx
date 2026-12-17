@@ -152,7 +152,15 @@ echo "Tagging repository with '${TAG}'..."
 git -C "${PROJECT_ROOT}" tag "${TAG}"
 
 echo "Pushing '${TAG}' to origin..."
-git -C "${PROJECT_ROOT}" push origin "refs/tags/${TAG}"
+# Undo the local changes on a rejected push, e.g. a tag that exists on origin only, so a rerun works.
+if ! git -C "${PROJECT_ROOT}" push origin "refs/tags/${TAG}"; then
+    git -C "${PROJECT_ROOT}" tag -d "${TAG}" > /dev/null
+    if [ -n "${NEXT}" ]; then
+        git -C "${PROJECT_ROOT}" checkout -q -- "${CHANGELOG}" "${DEV_FILE}"
+    fi
+    echo "Pushing '${TAG}' failed; the local tag and changes were removed."
+    exit 1
+fi
 
 if [ -n "${NEXT}" ]; then
     TITLE="chore: open the ${COMPONENT} ${NEXT} development cycle"
