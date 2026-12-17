@@ -1903,6 +1903,16 @@ class RegistryAPITest {
                 .andExpect(status().isOk());
     }
 
+    // verify-pat asks whether the token could publish to the namespace, which a read-only one cannot
+    @Test
+    void testVerifyTokenReadOnly() throws Exception {
+        var token = mockForPublish("contributor");
+        token.setType(PersonalAccessTokenType.LLR);
+
+        mockMvc.perform(get("/api/{namespace}/verify-pat?token={token}", "foo", "my_token"))
+                .andExpect(status().isUnauthorized());
+    }
+
     /**
      * A blank parameter would otherwise reach {@code VerifyPublishVersion}, whose constructor rejects
      * it with an IllegalArgumentException the endpoint does not catch - a client mistake reported as

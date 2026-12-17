@@ -23,16 +23,34 @@ class PersonalAccessTokenTypeTest {
     @Test
     void onlyThePublishingTypesArePublishOnly() {
         var publishOnly = Arrays.stream(PersonalAccessTokenType.values())
-                .filter(PersonalAccessTokenType::isPublishOnly)
+                .filter(type -> type.getAccess() == PersonalAccessTokenAccess.PUBLISH_ONLY)
                 .toList();
 
         assertThat(publishOnly).containsExactlyInAnyOrder(PersonalAccessTokenType.LLP, PersonalAccessTokenType.TPT);
     }
 
     @Test
+    void aUserCreatesEachAccessAsItsOwnLongLivedType() {
+        assertThat(Arrays.stream(PersonalAccessTokenAccess.values()).map(PersonalAccessTokenType::longLived))
+                .containsExactlyInAnyOrderElementsOf(PersonalAccessTokenType.LONG_LIVED);
+        assertThat(Arrays.stream(PersonalAccessTokenAccess.values()))
+                .allSatisfy(a -> assertThat(PersonalAccessTokenType.longLived(a).getAccess()).isEqualTo(a));
+    }
+
+    @Test
+    void parsesTheAccessTheApiNames() {
+        assertThat(PersonalAccessTokenAccess.fromValue("readOnly")).isEqualTo(PersonalAccessTokenAccess.READ_ONLY);
+        assertThat(PersonalAccessTokenAccess.fromValue("publishOnly"))
+                .isEqualTo(PersonalAccessTokenAccess.PUBLISH_ONLY);
+        assertThat(PersonalAccessTokenAccess.fromValue("readWrite")).isEqualTo(PersonalAccessTokenAccess.READ_WRITE);
+        assertThat(PersonalAccessTokenAccess.fromValue("READ_ONLY")).isNull();
+        assertThat(PersonalAccessTokenAccess.fromValue(null)).isNull();
+    }
+
+    @Test
     void theLongLivedTypesAreTheOnesAUserManagesAndIsNotifiedAbout() {
         assertThat(PersonalAccessTokenType.LONG_LIVED)
-                .containsExactly(PersonalAccessTokenType.LLT, PersonalAccessTokenType.LLP);
+                .containsExactly(PersonalAccessTokenType.LLT, PersonalAccessTokenType.LLP, PersonalAccessTokenType.LLR);
         assertThat(PersonalAccessTokenType.LONG_LIVED).allSatisfy(type -> {
             assertThat(type.isNotify()).isTrue();
             assertThat(type.isEphemeral()).isFalse();

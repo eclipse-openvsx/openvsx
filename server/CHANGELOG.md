@@ -6,6 +6,16 @@ Releases up to and including v1.2.0 were backfilled from the GitHub release note
 
 ## [next] (unreleased)
 
+### Added
+
+- `POST /user/token/create` takes an optional `expiresInDays` (7, 30, 90, 180, 365 or the configured lifetime) so users choose how long a token lives; without it `ovsx.access-token.expiration` applies, and `/user` lists the choices in `tokenExpirationDays` (empty when tokens do not expire) and the configured lifetime in `tokenExpirationDefaultDays`
+- Read-only personal access tokens (`ovsxar_` prefix): usable only for reads, which today means admin GET endpoints such as `/admin/report`; refused for publishing, deleting, creating namespaces, `verify-pat`, the size-limit check and every admin request other than GET or HEAD
+- `ovsx.access-token.creation-message`, `ovsx.access-token.page-message` and `ovsx.access-token.page-promo` (all default empty): Markdown shown where users create an access token, in place of the access tokens page's description, and as a highlighted promotion on that page, sent as `tokenCreationMessage`, `tokenPageMessage` and `tokenPagePromo` in `/user` when set
+
+### Changed
+
+- Breaking: `POST /user/token/create` requires `access` (`readOnly`, `publishOnly` or `readWrite`) in place of the `publishingOnly` flag, and the token JSON reports `access` instead of `publishingOnly`
+
 ### Fixed
 
 - `/vscode/gallery/{namespace}/{extension}/latest` is cached under one key whatever the case of the names in the request, so a differently-cased URL, as VSCodium builds from the manifest, no longer serves the previous version for up to an hour after a publish ([#2522](https://github.com/eclipse-openvsx/openvsx/issues/2522))

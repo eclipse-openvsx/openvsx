@@ -1466,6 +1466,31 @@ Replaces `ovsx.token-prefix`.
 | Compatibility | Since 0.33.0
 
 The duration of time a newly created access token is going to be valid. A value of `0` disables expiry of access tokens.
+While tokens expire, a user creating one may choose 7, 30, 90, 180 or 365 days instead; this value, rounded up to whole days, is offered among those choices and preselected.
+
+| Property      | `ovsx.access-token.creation-message`
+|---------------|-------------------------
+| Type          | string (Markdown)
+| Default       |
+| Compatibility | Since 1.6.0
+
+A message shown in the dialog where a user creates an access token. Its links open in a new tab, so following one does not lose the token being created. Empty shows nothing.
+
+| Property      | `ovsx.access-token.page-message`
+|---------------|-------------------------
+| Type          | string (Markdown)
+| Default       |
+| Compatibility | Since 1.6.0
+
+A message shown in place of the web UI's own description on the page listing a user's access tokens. Its links open in a new tab. Empty keeps the web UI's description.
+
+| Property      | `ovsx.access-token.page-promo`
+|---------------|-------------------------
+| Type          | string (Markdown)
+| Default       |
+| Compatibility | Since 1.6.0
+
+A promotion shown in a highlighted box on the page listing a user's access tokens, for example pointing at trusted publishing (`/user-settings/trusted-publishers`). Empty shows nothing.
 
 | Property      | `ovsx.access-token.notification`
 |---------------|-------------------------

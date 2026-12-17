@@ -27,6 +27,14 @@ public sealed interface AccessTokenAction {
     }
 
     /**
+     * Returns {@code true} if the action writes, or asks whether the token could write, so a read-only token
+     * must not be allowed it. Defaults to {@code true} so that a new action is refused until it says otherwise.
+     */
+    default boolean needsWriteAccess() {
+        return true;
+    }
+
+    /**
      * Returns namespace as optional. Value is present for actions that are namespace specific (e.g. publish version).
      */
     default Optional<String> namespace() {
@@ -47,6 +55,11 @@ public sealed interface AccessTokenAction {
     record Verify() implements AccessTokenAction {
         @Override
         public boolean isUsing() {
+            return false;
+        }
+
+        @Override
+        public boolean needsWriteAccess() {
             return false;
         }
     }
@@ -74,9 +87,14 @@ public sealed interface AccessTokenAction {
     }
 
     /**
-     * Action that uses token for administration.
+     * Action that uses token for administration; {@code write} unless the request only reads.
      */
-    record Administration() implements AccessTokenAction {}
+    record Administration(boolean write) implements AccessTokenAction {
+        @Override
+        public boolean needsWriteAccess() {
+            return write;
+        }
+    }
 
     /**
      * Action that uses token for namespace creation.

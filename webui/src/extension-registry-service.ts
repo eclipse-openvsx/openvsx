@@ -13,6 +13,7 @@ import {
     UserData,
     ExtensionReviewList,
     PersonalAccessToken,
+    AccessTokenAccess,
     SearchResult,
     NewReview,
     SuccessResult,
@@ -309,7 +310,7 @@ export class ExtensionRegistryService {
     async createAccessToken(
         user: UserData,
         description: string,
-        scope?: { namespace?: string; extension?: string; publishingOnly?: boolean }
+        scope: { access: AccessTokenAccess; namespace?: string; extension?: string; expiresInDays?: number }
     ): Promise<Readonly<PersonalAccessToken>> {
         const csrfToken = await this.getCsrfToken();
         const headers: Record<string, string> = {};
@@ -317,9 +318,10 @@ export class ExtensionRegistryService {
 
         const endpoint = addQuery(user.createTokenUrl, [
             { key: 'description', value: description },
-            { key: 'namespace', value: scope?.namespace },
-            { key: 'extension', value: scope?.extension },
-            { key: 'publishingOnly', value: scope?.publishingOnly ? 'true' : undefined }
+            { key: 'access', value: scope.access },
+            { key: 'namespace', value: scope.namespace },
+            { key: 'extension', value: scope.extension },
+            { key: 'expiresInDays', value: scope.expiresInDays?.toString() }
         ]);
         return sendRequest({
             method: 'POST',

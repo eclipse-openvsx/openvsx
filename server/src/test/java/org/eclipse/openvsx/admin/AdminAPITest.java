@@ -413,6 +413,17 @@ class AdminAPITest {
     }
 
     @Test
+    void testSearchExplainWithReadOnlyToken() throws Exception {
+        var token = mockAdminToken();
+        token.setType(PersonalAccessTokenType.LLR);
+        mockMvc.perform(
+                get("/admin/search-explain")
+                        .param("query", "markdown")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token.getValue()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void testSearchExplainBlankQueryTokenFallsBackToSession() throws Exception {
         // ?token= (present but empty) - e.g. a bookmarked/templated URL - must not be treated as a
         // real token attempt; it has to fall back to the logged-in admin's session, same as omitting
@@ -940,6 +951,22 @@ class AdminAPITest {
                         .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
                 .andExpect(content().json(successJson("Deleted foobar.baz 1.0.0\nDeleted foobar.baz 2.0.0")));
+    }
+
+    @Test
+    void testDeleteExtensionWithReadOnlyToken() throws Exception {
+        var token = mockAdminToken();
+        token.setType(PersonalAccessTokenType.LLR);
+        mockExtension(2, 0, 0);
+        mockMvc.perform(
+                post(
+                        "/admin/api/extension/{namespace}/{extension}/delete?token={token}",
+                        "foobar",
+                        "baz",
+                        token.getValue())
+                        .content("[{\"targetPlatform\":\"universal\",\"version\":\"1.0.0\"}]")
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isForbidden());
     }
 
     @Test

@@ -21,47 +21,51 @@ public enum PersonalAccessTokenType {
     /**
      * Long-lived personal access token (classic).
      */
-    LLT("at_", false, false, true, false),
+    LLT("at_", false, false, true, PersonalAccessTokenAccess.READ_WRITE),
     /**
      * Long-lived personal publishing token, usable only for publishing.
      */
-    LLP("ap_", false, false, true, true),
+    LLP("ap_", false, false, true, PersonalAccessTokenAccess.PUBLISH_ONLY),
+    /**
+     * Long-lived personal read-only token, usable for no action that writes.
+     */
+    LLR("ar_", false, false, true, PersonalAccessTokenAccess.READ_ONLY),
     /**
      * One time usable general personal access token.
      * Legacy: was used until 1.2.0; but is not anymore.
      */
     @Deprecated
-    OTT("ot_", true, true, false, false),
+    OTT("ot_", true, true, false, PersonalAccessTokenAccess.READ_WRITE),
     /**
      * Trusted publishing issued access token. Short-lived and scoped to a single extension, but usable
      * more than once within its lifetime: a release commonly publishes one version per target platform,
      * and those are separate publish requests that share the one token the exchange issued.
      */
-    TPT("tp_", false, true, false, true);
+    TPT("tp_", false, true, false, PersonalAccessTokenAccess.PUBLISH_ONLY);
 
     /**
      * The long-lived types, which a user creates and manages themselves.
      */
-    public static final List<PersonalAccessTokenType> LONG_LIVED = List.of(LLT, LLP);
+    public static final List<PersonalAccessTokenType> LONG_LIVED = List.of(LLT, LLP, LLR);
 
     private final String tokenMarker;
     private final boolean oneTime;
     private final boolean ephemeral;
     private final boolean notify;
-    private final boolean publishOnly;
+    private final PersonalAccessTokenAccess access;
 
     PersonalAccessTokenType(
             String tokenMarker,
             boolean oneTime,
             boolean ephemeral,
             boolean notify,
-            boolean publishOnly
+            PersonalAccessTokenAccess access
     ) {
         this.tokenMarker = tokenMarker;
         this.oneTime = oneTime;
         this.ephemeral = ephemeral;
         this.notify = notify;
-        this.publishOnly = publishOnly;
+        this.access = access;
     }
 
     /**
@@ -101,9 +105,20 @@ public enum PersonalAccessTokenType {
     }
 
     /**
-     * Whether the token may be used <em>for publishing extensions only</em> or not.
+     * What the token may do.
      */
-    public boolean isPublishOnly() {
-        return publishOnly;
+    public PersonalAccessTokenAccess getAccess() {
+        return access;
+    }
+
+    /**
+     * The long-lived type a user's token with the given access is created as.
+     */
+    public static PersonalAccessTokenType longLived(PersonalAccessTokenAccess access) {
+        return switch (access) {
+            case READ_ONLY -> LLR;
+            case PUBLISH_ONLY -> LLP;
+            case READ_WRITE -> LLT;
+        };
     }
 }
