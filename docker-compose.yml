@@ -115,48 +115,48 @@ services:
     ports:
       - "7001:7000"
     volumes:
-      - ./valkey.conf:/etc/valkey.conf
-      - ./data/valkey/node-1:/data
+      - ./valkey.conf:/etc/valkey.conf:z
+      - ./data/valkey/node-1:/data:z
 
   valkey-node-2:
     <<: *valkey-node
     ports:
       - "7002:7000"
     volumes:
-      - ./valkey.conf:/etc/valkey.conf
-      - ./data/valkey/node-2:/data
+      - ./valkey.conf:/etc/valkey.conf:z
+      - ./data/valkey/node-2:/data:z
 
   valkey-node-3:
     <<: *valkey-node
     ports:
       - "7003:7000"
     volumes:
-      - ./valkey.conf:/etc/valkey.conf
-      - ./data/valkey/node-3:/data
+      - ./valkey.conf:/etc/valkey.conf:z
+      - ./data/valkey/node-3:/data:z
 
   valkey-node-4:
     <<: *valkey-node
     ports:
       - "7004:7000"
     volumes:
-      - ./valkey.conf:/etc/valkey.conf
-      - ./data/valkey/node-4:/data
+      - ./valkey.conf:/etc/valkey.conf:z
+      - ./data/valkey/node-4:/data:z
 
   valkey-node-5:
     <<: *valkey-node
     ports:
       - "7005:7000"
     volumes:
-      - ./valkey.conf:/etc/valkey.conf
-      - ./data/valkey/node-5:/data
+      - ./valkey.conf:/etc/valkey.conf:z
+      - ./data/valkey/node-5:/data:z
 
   valkey-node-6:
     <<: *valkey-node
     ports:
       - "7006:7000"
     volumes:
-      - ./valkey.conf:/etc/valkey.conf
-      - ./data/valkey/node-6:/data
+      - ./valkey.conf:/etc/valkey.conf:z
+      - ./data/valkey/node-6:/data:z
 
   valkey-cluster-init:
     image: *valkey-image
