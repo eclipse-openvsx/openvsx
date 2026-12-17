@@ -132,8 +132,7 @@ describe('UserSettingsTokens', () => {
 
         await screen.findByText('You currently have no tokens.');
         await userEvent.click(screen.getByRole('button', { name: 'Generate new token' }));
-        await userEvent.click(screen.getByRole('combobox', { name: /^Access/ }));
-        await userEvent.click(await screen.findByRole('option', { name: 'Read and write' }));
+        await userEvent.click(screen.getByRole('radio', { name: 'Read and write' }));
         await userEvent.click(screen.getByRole('button', { name: 'Generate Token' }));
 
         expect(await screen.findByText('publishing token')).toBeInTheDocument();

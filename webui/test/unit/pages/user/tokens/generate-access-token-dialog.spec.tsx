@@ -12,7 +12,8 @@
  ********************************************************************************/
 
 import { describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import { DateTime } from 'luxon';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../../../support/test-providers';
 import { testUser } from '../../../support/trusted-publishing';
@@ -41,8 +42,7 @@ async function selectExtension(name: string) {
 }
 
 async function selectAccess(label: string) {
-    await userEvent.click(screen.getByRole('combobox', { name: /^Access/ }));
-    await userEvent.click(await screen.findByRole('option', { name: label }));
+    await userEvent.click(screen.getByRole('radio', { name: label }));
 }
 
 async function selectNamespace(name: string) {
@@ -97,13 +97,54 @@ describe('GenerateAccessTokenDialog', () => {
         renderDialog();
 
         await openDialog();
-        await userEvent.click(screen.getByRole('combobox', { name: /^Access/ }));
 
-        expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([
-            'Read only',
-            'Publish only',
-            'Read and write'
+        const radios = within(screen.getByRole('radiogroup', { name: 'Permissions' })).getAllByRole('radio');
+        expect(radios.map(radio => radio.getAttribute('value'))).toEqual(['readOnly', 'publishOnly', 'readWrite']);
+        radios.forEach(radio => expect(radio).not.toBeChecked());
+        expect(screen.getByRole('radio', { name: 'Read only' })).toHaveAccessibleDescription(
+            'The token can only read. It cannot publish, delete or change anything.'
+        );
+    });
+
+    it('summarizes the access, scope and expiration of the token being configured', async () => {
+        renderDialog({ ...testUser, tokenExpirationDays: [7, 30], tokenExpirationDefaultDays: 30 });
+
+        await openDialog();
+        const summary = screen.getByRole('region', { name: 'Summary' });
+        const expiresOn = (days: number) =>
+            `Expire on ${DateTime.now().plus({ days }).toLocaleString(DateTime.DATE_HUGE)}`;
+        expect(
+            within(summary)
+                .getAllByRole('listitem')
+                .map(item => item.textContent)
+        ).toEqual([
+            'Provide no access until you choose its permissions',
+            'Work in every namespace you are a member of',
+            expiresOn(30)
         ]);
+
+        await selectAccess('Publish only');
+        await selectNamespace('foo');
+        await userEvent.click(screen.getByRole('combobox', { name: 'Expires in' }));
+        await userEvent.click(screen.getByRole('option', { name: '7 days' }));
+        expect(
+            within(summary)
+                .getAllByRole('listitem')
+                .map(item => item.textContent)
+        ).toEqual(['Provide publish only access', 'Be restricted to the namespace foo', expiresOn(7)]);
+
+        await selectExtension('bar');
+        expect(within(summary).getByText('foo.bar')).toBeInTheDocument();
+    });
+
+    it('summarizes a token as never expiring when the server does not expire tokens', async () => {
+        renderDialog();
+
+        await openDialog();
+
+        expect(within(screen.getByRole('region', { name: 'Summary' })).getByText(/expire/)).toHaveTextContent(
+            'Never expire'
+        );
     });
 
     it('passes the entered scope and the chosen access', async () => {
@@ -131,7 +172,7 @@ describe('GenerateAccessTokenDialog', () => {
         });
 
         await openDialog();
-        expect(screen.getByRole('combobox', { name: 'Expiration' })).toHaveTextContent('45 days');
+        expect(screen.getByRole('combobox', { name: 'Expires in' })).toHaveTextContent('45 days');
         await selectAccess('Read and write');
         await userEvent.click(screen.getByRole('button', { name: 'Generate Token' }));
 
@@ -147,8 +188,8 @@ describe('GenerateAccessTokenDialog', () => {
         });
 
         await openDialog();
-        expect(screen.getByRole('combobox', { name: 'Expiration' })).toHaveTextContent('90 days');
-        await userEvent.click(screen.getByRole('combobox', { name: 'Expiration' }));
+        expect(screen.getByRole('combobox', { name: 'Expires in' })).toHaveTextContent('90 days');
+        await userEvent.click(screen.getByRole('combobox', { name: 'Expires in' }));
         expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([
             '7 days',
             '30 days',
@@ -168,7 +209,7 @@ describe('GenerateAccessTokenDialog', () => {
         const { createAccessToken } = renderDialog();
 
         await openDialog();
-        expect(screen.queryByRole('combobox', { name: 'Expiration' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('combobox', { name: 'Expires in' })).not.toBeInTheDocument();
         await selectAccess('Read and write');
         await userEvent.click(screen.getByRole('button', { name: 'Generate Token' }));
 
@@ -238,7 +279,7 @@ describe('GenerateAccessTokenDialog', () => {
         await openDialog();
 
         expect(screen.getByLabelText('Namespace (optional)')).toHaveValue('');
-        expect(screen.getByRole('combobox', { name: /^Access/ })).not.toHaveTextContent(/only|write/);
+        expect(screen.getByRole('radio', { name: 'Publish only' })).not.toBeChecked();
         expect(screen.getByRole('button', { name: 'Generate Token' })).toBeDisabled();
     });
 

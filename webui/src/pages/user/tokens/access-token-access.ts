@@ -21,8 +21,7 @@ export const ACCESS_TOKEN_ACCESS: Record<AccessTokenAccess, { label: string; des
     },
     publishOnly: {
         label: 'Publish only',
-        description:
-            'The token can only publish extensions. It cannot create namespaces, delete extensions or use administration endpoints.'
+        description: 'The token can only publish extensions. It cannot create namespaces or delete extensions.'
     },
     readWrite: {
         label: 'Read and write',
