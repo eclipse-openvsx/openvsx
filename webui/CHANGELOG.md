@@ -8,6 +8,10 @@ This change log covers only the frontend library (webui) of Open VSX.
 
 - The Data Consistency admin page shows a failed "Fix all" on the check's card even when the card is collapsed, instead of hiding the error until it is expanded, and drops a failed "Fix all" or "Fix" once the check has no findings left (#2521, #2524)
 
+### Dependencies
+
+- Bump vite from 8.3.5 to 8.3.7 (#2531)
+
 ## [1.5.0] - 2026-12-10
 
 ### Added
