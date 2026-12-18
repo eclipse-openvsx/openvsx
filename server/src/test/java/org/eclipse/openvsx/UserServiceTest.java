@@ -141,6 +141,42 @@ class UserServiceTest {
     }
 
     @Test
+    void upsertUserReusesTheAccountAnOverlappingFirstLoginOfTheSameUserCreated() {
+        var created = mockUser(7, "new_user", "auth-1");
+        Mockito.when(repositories.findUserByLoginName("example", "new_user")).thenReturn(created);
+
+        var result = users.upsertUser(mockUser(0, "new_user", "auth-1"));
+
+        assertSame(created, result);
+        assertEquals("new_user", created.getLoginName());
+        verify(entityManager, never()).persist(any());
+    }
+
+    @Test
+    void upsertUserKeepsTheParkedNameWithinTheColumnLength() {
+        var longName = "a".repeat(255);
+        var formerOwner = mockUser(7, longName, "auth-old");
+        Mockito.when(repositories.findUserByLoginName("example", longName)).thenReturn(formerOwner);
+
+        users.upsertUser(mockUser(0, longName, "auth-new"));
+
+        assertEquals(255, formerOwner.getLoginName().length());
+        assertTrue(formerOwner.getLoginName().endsWith("~renamed-7"));
+    }
+
+    @Test
+    void upsertUserPicksAnotherParkedNameWhenTheProviderAllowsTheFirst() {
+        var formerOwner = mockUser(7, "taken_name", "auth-old");
+        Mockito.when(repositories.findUserByLoginName("example", "taken_name")).thenReturn(formerOwner);
+        Mockito.when(repositories.findUserByLoginName("example", "taken_name~renamed-7"))
+                .thenReturn(mockUser(8, "taken_name~renamed-7", "auth-other"));
+
+        users.upsertUser(mockUser(0, "taken_name", "auth-new"));
+
+        assertTrue(formerOwner.getLoginName().startsWith("taken_name~renamed-7-"));
+    }
+
+    @Test
     void upsertUserPicksTheAccountWithTheCurrentNameAmongSeveralWithTheSameAuthId() {
         var newer = mockUser(3, "second_name", "auth-1");
         var older = mockUser(2, "first_name", "auth-1");

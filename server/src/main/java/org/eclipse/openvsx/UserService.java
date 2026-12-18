@@ -56,6 +56,9 @@ public class UserService {
 
     private final Logger logger = LoggerFactory.getLogger(UserService.class);
 
+    // The length of user_data.login_name.
+    private static final int LOGIN_NAME_MAX_LENGTH = 255;
+
     private final EntityManager entityManager;
     private final RepositoryService repositories;
     private final StorageUtilService storageUtil;
@@ -340,9 +343,17 @@ public class UserService {
     public UserData upsertUser(UserData newUser) {
         var userData = findLoginUser(newUser);
         if (userData == null) {
-            releaseLoginName(newUser);
-            entityManager.persist(newUser);
-            return newUser;
+            var holder = repositories.findUserByLoginName(newUser.getProvider(), newUser.getLoginName());
+            // An overlapping first login of the same user can have created the account since the lookup.
+            if (holder != null && newUser.getAuthId().equals(holder.getAuthId())) {
+                userData = holder;
+            } else {
+                if (holder != null) {
+                    releaseLoginName(holder, newUser);
+                }
+                entityManager.persist(newUser);
+                return newUser;
+            }
         }
 
         var updated = false;
@@ -352,7 +363,10 @@ public class UserService {
                     userData.getId(),
                     userData.getLoginName(),
                     newUser.getLoginName());
-            releaseLoginName(newUser);
+            var holder = repositories.findUserByLoginName(newUser.getProvider(), newUser.getLoginName());
+            if (holder != null && holder.getId() != userData.getId()) {
+                releaseLoginName(holder, newUser);
+            }
             userData.setLoginName(newUser.getLoginName());
             updated = true;
         }
@@ -410,15 +424,15 @@ public class UserService {
 
     /**
      * Frees the login name from another account, whose owner renamed or deleted it at the provider.
-     * That account gets a name no provider login can take, and its owner's next login renames it back.
+     * That account gets a name their next login replaces: GitHub logins cannot contain {@code ~}, and
+     * a random suffix avoids a provider that allows it.
      */
-    private void releaseLoginName(UserData newUser) {
-        var holder = repositories.findUserByLoginName(newUser.getProvider(), newUser.getLoginName());
-        if (holder == null) {
-            return;
+    private void releaseLoginName(UserData holder, UserData newUser) {
+        var suffix = "~renamed-" + holder.getId();
+        var parkedName = parkedName(holder.getLoginName(), suffix);
+        if (repositories.findUserByLoginName(holder.getProvider(), parkedName) != null) {
+            parkedName = parkedName(holder.getLoginName(), suffix + "-" + UUID.randomUUID());
         }
-
-        var parkedName = holder.getLoginName() + "~renamed-" + holder.getId();
         logger.info(
                 "Login name '{}' moves to auth ID '{}'; renaming user {} to '{}'",
                 newUser.getLoginName(),
@@ -429,6 +443,10 @@ public class UserService {
         cache.evictExtensionJsons(holder);
         // Hibernate flushes inserts before updates, so the name must be free before it is reused.
         entityManager.flush();
+    }
+
+    private String parkedName(String loginName, String suffix) {
+        return StringUtils.left(loginName, LOGIN_NAME_MAX_LENGTH - suffix.length()) + suffix;
     }
 
     public Map<String, String> getLoginProviders() {
