@@ -521,6 +521,11 @@ public class RepositoryService {
         return userDataRepo.findByProviderAndLoginName(provider, loginName);
     }
 
+    /** The users with this provider auth ID, newest first: earlier renames left some with several. */
+    public List<UserData> findUsersByAuthId(String provider, String authId) {
+        return userDataRepo.findByProviderAndAuthIdOrderByIdDesc(provider, authId);
+    }
+
     /**
      * Loads users as mapped entities, unlike {@link #searchUsers} - which hands back objects carrying
      * only the columns its jOOQ query selects, so without their permissions.

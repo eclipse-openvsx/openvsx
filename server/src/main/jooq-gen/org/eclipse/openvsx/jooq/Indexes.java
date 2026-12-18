@@ -25,6 +25,7 @@ import org.eclipse.openvsx.jooq.tables.ScanJob;
 import org.eclipse.openvsx.jooq.tables.SignatureKeyPair;
 import org.eclipse.openvsx.jooq.tables.SpringSession;
 import org.eclipse.openvsx.jooq.tables.TrustedPublisher;
+import org.eclipse.openvsx.jooq.tables.UserData;
 import org.jooq.Index;
 import org.jooq.OrderField;
 import org.jooq.impl.DSL;
@@ -101,4 +102,5 @@ public class Indexes {
     public static final Index UNIQUE_ACTIVE_REVIEW = Internal.createIndex(DSL.name("unique_active_review"), ExtensionReview.EXTENSION_REVIEW, new OrderField[] { ExtensionReview.EXTENSION_REVIEW.EXTENSION_ID, ExtensionReview.EXTENSION_REVIEW.USER_ID }, true);
     public static final Index UNIQUE_ACTIVE_SIGNATURE_KEY_PAIR_IDX = Internal.createIndex(DSL.name("unique_active_signature_key_pair_idx"), SignatureKeyPair.SIGNATURE_KEY_PAIR, new OrderField[] { SignatureKeyPair.SIGNATURE_KEY_PAIR.ACTIVE }, true);
     public static final Index UNIQUE_ADMIN_STATISTICS = Internal.createIndex(DSL.name("unique_admin_statistics"), AdminStatistics.ADMIN_STATISTICS, new OrderField[] { AdminStatistics.ADMIN_STATISTICS.YEAR, AdminStatistics.ADMIN_STATISTICS.MONTH }, true);
+    public static final Index USER_DATA_PROVIDER_AUTH_ID_IDX = Internal.createIndex(DSL.name("user_data_provider_auth_id_idx"), UserData.USER_DATA, new OrderField[] { UserData.USER_DATA.PROVIDER, UserData.USER_DATA.AUTH_ID }, false);
 }
