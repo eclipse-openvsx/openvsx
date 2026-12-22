@@ -115,6 +115,7 @@ services:
     ports:
       - "7001:7000"
     volumes:
+      # :z relabels the bind mounts for SELinux (Fedora, RHEL); it has no effect elsewhere.
       - ./valkey.conf:/etc/valkey.conf:z
       - ./data/valkey/node-1:/data:z
 
@@ -223,7 +224,7 @@ services:
     working_dir: /app
     command: sh -c 'scripts/generate-properties.sh --docker && ./gradlew assemble && ./gradlew runServer'
     volumes:
-      - ./server:/app
+      - ./server:/app:z
     ports:
       - 8080:8080
     # `required: false` states the dependency without claiming ownership: postgres and elasticsearch
@@ -266,7 +267,7 @@ services:
     working_dir: /app
     command: sh -c 'yarn install --immutable && yarn dev'
     volumes:
-      - ./webui:/app
+      - ./webui:/app:z
       - /app/node_modules
     ports:
       - 3000:3000
@@ -283,7 +284,7 @@ services:
     working_dir: /app
     command: sh -c 'yarn && yarn watch'
     volumes:
-      - ./cli:/app
+      - ./cli:/app:z
     depends_on:
       server:
         condition: service_started
