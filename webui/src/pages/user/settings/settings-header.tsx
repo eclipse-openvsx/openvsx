@@ -39,7 +39,10 @@ export const SettingsHeader: FunctionComponent<SettingsHeaderProps> = ({ title, 
             ) : null}
         </Box>
         {description ? (
-            <Typography sx={{ fontSize: '0.875rem', color: 'text.disabled', mt: '1.375rem' }}>{description}</Typography>
+            // a div, not a p, so a description may hold block content such as rendered Markdown
+            <Typography component='div' sx={{ fontSize: '0.875rem', color: 'text.disabled', mt: '1.375rem' }}>
+                {description}
+            </Typography>
         ) : null}
     </Box>
 );

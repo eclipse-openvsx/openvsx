@@ -20,36 +20,36 @@ const csrfToken = () => jsonResponse({ header: 'X-XSRF-TOKEN', value: 'token' })
 describe('createAccessToken request', () => {
     afterEach(() => vi.unstubAllGlobals());
 
-    it('sends the namespace and extension scope when given', async () => {
+    it('sends the access and the namespace and extension scope when given', async () => {
         const fetchMock = stubFetch(csrfToken(), jsonResponse({ id: 1 }));
         const service = new ExtensionRegistryService('https://registry.test');
 
-        await service.createAccessToken(user, 'ci', { namespace: 'foo', extension: 'bar' });
+        await service.createAccessToken(user, 'ci', { access: 'publishOnly', namespace: 'foo', extension: 'bar' });
 
         expect(String(fetchMock.mock.calls.at(-1)?.[0])).toBe(
-            'https://registry.test/user/token/create?description=ci&namespace=foo&extension=bar'
+            'https://registry.test/user/token/create?description=ci&access=publishOnly&namespace=foo&extension=bar'
         );
     });
 
-    it('sends publishingOnly only when it is set', async () => {
-        const fetchMock = stubFetch(csrfToken(), jsonResponse({ id: 1 }), csrfToken(), jsonResponse({ id: 2 }));
-        const service = new ExtensionRegistryService('https://registry.test');
-
-        await service.createAccessToken(user, 'ci', { publishingOnly: true });
-        expect(String(fetchMock.mock.calls.at(-1)?.[0])).toBe(
-            'https://registry.test/user/token/create?description=ci&publishingOnly=true'
-        );
-
-        await service.createAccessToken(user, 'ci', { publishingOnly: false });
-        expect(String(fetchMock.mock.calls.at(-1)?.[0])).toBe('https://registry.test/user/token/create?description=ci');
-    });
-
-    it('sends no scope parameters for an unscoped token', async () => {
+    it('sends the expiration when given', async () => {
         const fetchMock = stubFetch(csrfToken(), jsonResponse({ id: 1 }));
         const service = new ExtensionRegistryService('https://registry.test');
 
-        await service.createAccessToken(user, 'ci');
+        await service.createAccessToken(user, 'ci', { access: 'readOnly', expiresInDays: 30 });
 
-        expect(String(fetchMock.mock.calls.at(-1)?.[0])).toBe('https://registry.test/user/token/create?description=ci');
+        expect(String(fetchMock.mock.calls.at(-1)?.[0])).toBe(
+            'https://registry.test/user/token/create?description=ci&access=readOnly&expiresInDays=30'
+        );
+    });
+
+    it('sends only the access for an unscoped token', async () => {
+        const fetchMock = stubFetch(csrfToken(), jsonResponse({ id: 1 }));
+        const service = new ExtensionRegistryService('https://registry.test');
+
+        await service.createAccessToken(user, 'ci', { access: 'readWrite' });
+
+        expect(String(fetchMock.mock.calls.at(-1)?.[0])).toBe(
+            'https://registry.test/user/token/create?description=ci&access=readWrite'
+        );
     });
 });

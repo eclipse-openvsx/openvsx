@@ -15,7 +15,7 @@ import { useContext } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MainContext } from '../../../context';
 import { useReportedQuery } from '../../../hooks/use-reported-query';
-import { PersonalAccessToken, UserData } from '../../../extension-registry-types';
+import { AccessTokenAccess, PersonalAccessToken, UserData } from '../../../extension-registry-types';
 import { NO_CACHE } from '../../../query-client';
 
 const ACCESS_TOKENS_QUERY_KEY = ['user', 'tokens'];
@@ -37,7 +37,7 @@ export const useAccessTokens = () => {
 export interface CreateAccessTokenRequest {
     user: UserData;
     description: string;
-    scope?: { namespace?: string; extension?: string; publishingOnly?: boolean };
+    scope: { access: AccessTokenAccess; namespace?: string; extension?: string; expiresInDays?: number };
 }
 
 /** Generates a personal access token; on success the token list refreshes. */

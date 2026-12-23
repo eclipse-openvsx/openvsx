@@ -68,6 +68,21 @@ public class UserJson extends ResultJson {
     @Schema(hidden = true)
     private List<UserJson> additionalLogins;
 
+    @Schema(hidden = true)
+    private List<Integer> tokenExpirationDays;
+
+    @Schema(hidden = true)
+    private Integer tokenExpirationDefaultDays;
+
+    @Schema(hidden = true)
+    private String tokenCreationMessage;
+
+    @Schema(hidden = true)
+    private String tokenPageMessage;
+
+    @Schema(hidden = true)
+    private String tokenPagePromo;
+
     public String getLoginName() {
         return loginName;
     }
@@ -154,6 +169,46 @@ public class UserJson extends ResultJson {
 
     public void setAdditionalLogins(List<UserJson> additionalLogins) {
         this.additionalLogins = additionalLogins;
+    }
+
+    public List<Integer> getTokenExpirationDays() {
+        return tokenExpirationDays;
+    }
+
+    public void setTokenExpirationDays(List<Integer> tokenExpirationDays) {
+        this.tokenExpirationDays = tokenExpirationDays;
+    }
+
+    public Integer getTokenExpirationDefaultDays() {
+        return tokenExpirationDefaultDays;
+    }
+
+    public void setTokenExpirationDefaultDays(Integer tokenExpirationDefaultDays) {
+        this.tokenExpirationDefaultDays = tokenExpirationDefaultDays;
+    }
+
+    public String getTokenCreationMessage() {
+        return tokenCreationMessage;
+    }
+
+    public void setTokenCreationMessage(String tokenCreationMessage) {
+        this.tokenCreationMessage = tokenCreationMessage;
+    }
+
+    public String getTokenPageMessage() {
+        return tokenPageMessage;
+    }
+
+    public void setTokenPageMessage(String tokenPageMessage) {
+        this.tokenPageMessage = tokenPageMessage;
+    }
+
+    public String getTokenPagePromo() {
+        return tokenPagePromo;
+    }
+
+    public void setTokenPagePromo(String tokenPagePromo) {
+        this.tokenPagePromo = tokenPagePromo;
     }
 
     @JsonInclude(Include.NON_NULL)
@@ -254,7 +309,12 @@ public class UserJson extends ResultJson {
                 && Objects.equals(homepage, userJson.homepage)
                 && Objects.equals(provider, userJson.provider)
                 && Objects.equals(publisherAgreement, userJson.publisherAgreement)
-                && Objects.equals(additionalLogins, userJson.additionalLogins);
+                && Objects.equals(additionalLogins, userJson.additionalLogins)
+                && Objects.equals(tokenExpirationDays, userJson.tokenExpirationDays)
+                && Objects.equals(tokenExpirationDefaultDays, userJson.tokenExpirationDefaultDays)
+                && Objects.equals(tokenCreationMessage, userJson.tokenCreationMessage)
+                && Objects.equals(tokenPageMessage, userJson.tokenPageMessage)
+                && Objects.equals(tokenPagePromo, userJson.tokenPagePromo);
     }
 
     @Override
@@ -270,6 +330,11 @@ public class UserJson extends ResultJson {
                 homepage,
                 provider,
                 publisherAgreement,
-                additionalLogins);
+                additionalLogins,
+                tokenExpirationDays,
+                tokenExpirationDefaultDays,
+                tokenCreationMessage,
+                tokenPageMessage,
+                tokenPagePromo);
     }
 }

@@ -37,6 +37,7 @@ import org.springframework.stereotype.Service;
 import org.eclipse.openvsx.entities.Extension;
 import org.eclipse.openvsx.entities.Namespace;
 import org.eclipse.openvsx.entities.PersonalAccessToken;
+import org.eclipse.openvsx.entities.PersonalAccessTokenAccess;
 import org.eclipse.openvsx.entities.PersonalAccessTokenType;
 import org.eclipse.openvsx.entities.TrustedPublisher;
 import org.eclipse.openvsx.entities.UserData;
@@ -116,9 +117,35 @@ public class AccessTokenService {
         this.dsl = dsl;
     }
 
+    /** The lifetimes, in days, a user may choose for a new long-lived token; empty when tokens do not expire. */
+    public List<Integer> getExpirationDayChoices() {
+        return config.getExpirationDayChoices();
+    }
+
+    /** The message for users creating a token; null when none is configured. */
+    public @Nullable String getCreationMessage() {
+        return config.getCreationMessage();
+    }
+
+    /** The message for the page listing a user's tokens; null when none is configured. */
+    public @Nullable String getPageMessage() {
+        return config.getPageMessage();
+    }
+
+    /** The promotion for the page listing a user's tokens; null when none is configured. */
+    public @Nullable String getPagePromo() {
+        return config.getPagePromo();
+    }
+
+    /** The configured lifetime in days, rounded up, that applies when none is chosen; null when tokens do not expire. */
+    public @Nullable Integer getDefaultExpirationDays() {
+        return config.getExpirationDays();
+    }
+
     /**
      * Creates a long-lived token for user, scoped to the extension if given, else to the namespace if given.
-     * Depending on configuration, the token expiration may be set as well.
+     * If tokens expire, it expires after {@code expiresInDays}, or the configured expiration if that is null;
+     * the caller checks {@code expiresInDays} against {@link #getExpirationDayChoices()}.
      */
     @Transactional
     public AccessTokenJson createLongLivedAccessToken(
@@ -126,11 +153,13 @@ public class AccessTokenService {
             String description,
             @Nullable Namespace scopeNamespace,
             @Nullable Extension scopeExtension,
-            boolean publishingOnly
+            PersonalAccessTokenAccess access,
+            @Nullable Integer expiresInDays
     ) {
         requireNonNull(user);
         final LocalDateTime expiresTimestamp = config.isTokenExpiryEnabled()
-                ? TimeUtil.getCurrentUTC().plus(config.getExpiration())
+                ? TimeUtil.getCurrentUTC()
+                        .plus(expiresInDays != null ? Duration.ofDays(expiresInDays) : config.getExpiration())
                 : null;
         return createAccessToken(
                 user,
@@ -140,7 +169,7 @@ public class AccessTokenService {
                 null,
                 scopeExtension,
                 scopeNamespace,
-                publishingOnly ? PersonalAccessTokenType.LLP : PersonalAccessTokenType.LLT);
+                PersonalAccessTokenType.longLived(access));
     }
 
     /**
@@ -415,16 +444,17 @@ public class AccessTokenService {
         } else {
             scope = new AccessTokenScope.Unrestricted();
         }
-        if (token.getType().isPublishOnly()) {
+        return switch (token.getType().getAccess()) {
             // The verify actions ask whether this token could publish, which is strictly less than
             // publishing: the size-limit preflight and `ovsx verify-pat` run them before the publish itself.
-            scope = scope.and(
+            case PUBLISH_ONLY -> scope.and(
                     new AccessTokenScope.ActionScoped(
                             AccessTokenAction.PublishVersion.class,
                             AccessTokenAction.VerifyPublishVersion.class,
                             AccessTokenAction.VerifyNamespace.class));
-        }
-        return scope;
+            case READ_ONLY -> scope.and(new AccessTokenScope.ReadOnly());
+            case READ_WRITE -> scope;
+        };
     }
 
     /**

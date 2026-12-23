@@ -17,9 +17,11 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.TreeSet;
 
 import jakarta.annotation.PostConstruct;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -51,6 +53,36 @@ public class AccessTokenConfig {
      */
     @Value("${ovsx.access-token.expiration:P90D}")
     private Duration expiration;
+
+    /**
+     * A message shown to users, as Markdown, where they create a personal access token; empty for none.
+     * Its links open in a new tab, so following one does not lose the token being created.
+     * <p>
+     * Property: {@code ovsx.access-token.creation-message}
+     * Default: {@code ''}
+     */
+    @Value("${ovsx.access-token.creation-message:}")
+    private String creationMessage;
+
+    /**
+     * A message, as Markdown, that replaces the web UI's own description on the page listing a user's
+     * personal access tokens; empty to keep that description.
+     * <p>
+     * Property: {@code ovsx.access-token.page-message}
+     * Default: {@code ''}
+     */
+    @Value("${ovsx.access-token.page-message:}")
+    private String pageMessage;
+
+    /**
+     * A promotion, as Markdown, shown in a highlighted box on the page listing a user's personal access
+     * tokens, for example pointing at trusted publishing; empty for none.
+     * <p>
+     * Property: {@code ovsx.access-token.page-promo}
+     * Default: {@code ''}
+     */
+    @Value("${ovsx.access-token.page-promo:}")
+    private String pagePromo;
 
     /**
      * The duration before the expiration of a long-lived personal access token
@@ -186,6 +218,8 @@ public class AccessTokenConfig {
     @Value("${ovsx.data.mirror.enabled:false}")
     private boolean mirrorEnabled;
 
+    private static final List<Integer> EXPIRATION_DAY_CHOICES = List.of(7, 30, 90, 180, 365);
+
     public @NonNull String getPrefix() {
         return this.prefix;
     }
@@ -196,6 +230,52 @@ public class AccessTokenConfig {
 
     public @NonNull Duration getExpiration() {
         return this.expiration;
+    }
+
+    /**
+     * The configured expiration in days, rounded up to a whole day; null when tokens do not expire.
+     */
+    public @Nullable Integer getExpirationDays() {
+        if (!isTokenExpiryEnabled()) {
+            return null;
+        }
+        var days = expiration.toDays();
+        return Math.toIntExact(expiration.equals(Duration.ofDays(days)) ? days : days + 1);
+    }
+
+    /**
+     * The lifetimes, in days, a user may choose for a new long-lived token, the configured one included;
+     * empty when tokens do not expire.
+     */
+    public @NonNull List<Integer> getExpirationDayChoices() {
+        var configured = getExpirationDays();
+        if (configured == null) {
+            return List.of();
+        }
+        var choices = new TreeSet<>(EXPIRATION_DAY_CHOICES);
+        choices.add(configured);
+        return List.copyOf(choices);
+    }
+
+    /**
+     * The message for users creating a personal access token; null when none is configured.
+     */
+    public @Nullable String getCreationMessage() {
+        return StringUtils.hasText(creationMessage) ? creationMessage : null;
+    }
+
+    /**
+     * The message for the page listing a user's tokens; null when none is configured.
+     */
+    public @Nullable String getPageMessage() {
+        return StringUtils.hasText(pageMessage) ? pageMessage : null;
+    }
+
+    /**
+     * The promotion for the page listing a user's tokens; null when none is configured.
+     */
+    public @Nullable String getPagePromo() {
+        return StringUtils.hasText(pagePromo) ? pagePromo : null;
     }
 
     public boolean isTokenExpiryNotificationEnabled() {

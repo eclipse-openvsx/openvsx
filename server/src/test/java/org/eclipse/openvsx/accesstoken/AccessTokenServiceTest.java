@@ -44,6 +44,9 @@ import org.eclipse.openvsx.util.NotFoundException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.eclipse.openvsx.entities.PersonalAccessTokenAccess.PUBLISH_ONLY;
+import static org.eclipse.openvsx.entities.PersonalAccessTokenAccess.READ_ONLY;
+import static org.eclipse.openvsx.entities.PersonalAccessTokenAccess.READ_WRITE;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
@@ -274,7 +277,8 @@ class AccessTokenServiceTest {
         extension.setNamespace(namespace);
         when(config.getPrefix()).thenReturn("ovsx");
 
-        var json = accessTokenService.createLongLivedAccessToken(new UserData(), "scoped", namespace, extension, false);
+        var json = accessTokenService
+                .createLongLivedAccessToken(new UserData(), "scoped", namespace, extension, READ_WRITE, null);
 
         var persisted = ArgumentCaptor.forClass(PersonalAccessToken.class);
         verify(entityManager).persist(persisted.capture());
@@ -291,7 +295,8 @@ class AccessTokenServiceTest {
         namespace.setName("foo");
         when(config.getPrefix()).thenReturn("ovsx");
 
-        var json = accessTokenService.createLongLivedAccessToken(new UserData(), "scoped", namespace, null, false);
+        var json = accessTokenService
+                .createLongLivedAccessToken(new UserData(), "scoped", namespace, null, READ_WRITE, null);
 
         var persisted = ArgumentCaptor.forClass(PersonalAccessToken.class);
         verify(entityManager).persist(persisted.capture());
@@ -329,19 +334,19 @@ class AccessTokenServiceTest {
 
         verify(repositories).updateExpiresTimeForLegacyPersonalAccessTokens(
                 expiration,
-                List.of(PersonalAccessTokenType.LLT, PersonalAccessTokenType.LLP));
+                List.of(PersonalAccessTokenType.LLT, PersonalAccessTokenType.LLP, PersonalAccessTokenType.LLR));
     }
 
     @Test
     void createsAPublishingOnlyLongLivedTokenWhenAsked() {
         when(config.getPrefix()).thenReturn("ovsx");
 
-        var json = accessTokenService.createLongLivedAccessToken(new UserData(), "ci", null, null, true);
+        var json = accessTokenService.createLongLivedAccessToken(new UserData(), "ci", null, null, PUBLISH_ONLY, null);
 
         var persisted = ArgumentCaptor.forClass(PersonalAccessToken.class);
         verify(entityManager).persist(persisted.capture());
         assertThat(persisted.getValue().getType()).isEqualTo(PersonalAccessTokenType.LLP);
-        assertThat(json.isPublishingOnly()).isTrue();
+        assertThat(json.getAccess()).isEqualTo("publishOnly");
         assertThat(json.getValue()).startsWith("ovsxap_");
     }
 
@@ -349,17 +354,44 @@ class AccessTokenServiceTest {
     void createsAnOrdinaryLongLivedTokenByDefault() {
         when(config.getPrefix()).thenReturn("ovsx");
 
-        var json = accessTokenService.createLongLivedAccessToken(new UserData(), "ci", null, null, false);
+        var json = accessTokenService.createLongLivedAccessToken(new UserData(), "ci", null, null, READ_WRITE, null);
 
         var persisted = ArgumentCaptor.forClass(PersonalAccessToken.class);
         verify(entityManager).persist(persisted.capture());
         assertThat(persisted.getValue().getType()).isEqualTo(PersonalAccessTokenType.LLT);
-        assertThat(json.isPublishingOnly()).isFalse();
+        assertThat(json.getAccess()).isEqualTo("readWrite");
+    }
+
+    @Test
+    void expiresALongLivedTokenAfterTheChosenDays() {
+        when(config.isTokenExpiryEnabled()).thenReturn(true);
+        var before = LocalDateTime.now(ZoneId.of("UTC"));
+
+        accessTokenService.createLongLivedAccessToken(new UserData(), "ci", null, null, READ_WRITE, 7);
+
+        var persisted = ArgumentCaptor.forClass(PersonalAccessToken.class);
+        verify(entityManager).persist(persisted.capture());
+        assertThat(persisted.getValue().getExpiresTimestamp())
+                .isBetween(before.plusDays(7), LocalDateTime.now(ZoneId.of("UTC")).plusDays(7));
+    }
+
+    @Test
+    void expiresALongLivedTokenAfterTheConfiguredExpirationWhenNoneIsChosen() {
+        when(config.isTokenExpiryEnabled()).thenReturn(true);
+        when(config.getExpiration()).thenReturn(Duration.ofDays(45));
+        var before = LocalDateTime.now(ZoneId.of("UTC"));
+
+        accessTokenService.createLongLivedAccessToken(new UserData(), "ci", null, null, READ_WRITE, null);
+
+        var persisted = ArgumentCaptor.forClass(PersonalAccessToken.class);
+        verify(entityManager).persist(persisted.capture());
+        assertThat(persisted.getValue().getExpiresTimestamp())
+                .isBetween(before.plusDays(45), LocalDateTime.now(ZoneId.of("UTC")).plusDays(45));
     }
 
     @Test
     void lettingAPublishingOnlyTokenPublishAndVerifyButNothingElse() {
-        var token = publishingOnlyToken(null, null);
+        var token = publishOnlyToken(null, null);
         when(repositories.findPersonalAccessToken(anyString())).thenReturn(token);
 
         assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.PublishVersion("foo", "bar")))
@@ -373,12 +405,48 @@ class AccessTokenServiceTest {
         assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.DeleteVersion("foo", "bar")))
                 .isNull();
         assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.CreateNamespace("foo"))).isNull();
-        assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.Administration())).isNull();
+        assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.Administration(true))).isNull();
+    }
+
+    @Test
+    void createsAReadOnlyLongLivedTokenWhenAsked() {
+        when(config.getPrefix()).thenReturn("ovsx");
+
+        var json = accessTokenService.createLongLivedAccessToken(new UserData(), "ci", null, null, READ_ONLY, null);
+
+        var persisted = ArgumentCaptor.forClass(PersonalAccessToken.class);
+        verify(entityManager).persist(persisted.capture());
+        assertThat(persisted.getValue().getType()).isEqualTo(PersonalAccessTokenType.LLR);
+        assertThat(json.getAccess()).isEqualTo("readOnly");
+        assertThat(json.getValue()).startsWith("ovsxar_");
+    }
+
+    @Test
+    void lettingAReadOnlyTokenReadButNothingThatWrites() {
+        var token = activeUnrestrictedToken();
+        token.setType(PersonalAccessTokenType.LLR);
+        token.setUser(new UserData());
+        when(repositories.findPersonalAccessToken(anyString())).thenReturn(token);
+
+        assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.Verify())).isNotNull();
+        assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.Administration(false)))
+                .isNotNull();
+
+        assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.Administration(true))).isNull();
+        assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.PublishVersion("foo", "bar")))
+                .isNull();
+        assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.DeleteVersion("foo", "bar")))
+                .isNull();
+        assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.CreateNamespace("foo"))).isNull();
+        // these ask whether the token could publish, which a read-only one cannot
+        assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.VerifyPublishVersion("foo", "bar")))
+                .isNull();
+        assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.VerifyNamespace("foo"))).isNull();
     }
 
     @Test
     void keepsAPublishingOnlyTokenUsableAfterUse() {
-        var token = publishingOnlyToken(null, null);
+        var token = publishOnlyToken(null, null);
         when(repositories.findPersonalAccessToken(anyString())).thenReturn(token);
 
         for (var i = 0; i < 2; i++) {
@@ -394,7 +462,7 @@ class AccessTokenServiceTest {
     void appliesTheNamespaceScopeOnTopOfThePublishingOnlyRestriction() {
         var namespace = new Namespace();
         namespace.setName("foo");
-        var token = publishingOnlyToken(namespace, null);
+        var token = publishOnlyToken(namespace, null);
         when(repositories.findPersonalAccessToken(anyString())).thenReturn(token);
 
         assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.PublishVersion("foo", "any")))
@@ -414,7 +482,7 @@ class AccessTokenServiceTest {
         var extension = new Extension();
         extension.setName("bar");
         extension.setNamespace(namespace);
-        var token = publishingOnlyToken(null, extension);
+        var token = publishOnlyToken(null, extension);
         when(repositories.findPersonalAccessToken(anyString())).thenReturn(token);
 
         assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.PublishVersion("foo", "bar")))
@@ -444,10 +512,10 @@ class AccessTokenServiceTest {
                 .isNotNull();
         assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.PublishVersion("foo", "other")))
                 .isNull();
-        assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.Administration())).isNull();
+        assertThat(accessTokenService.useAccessToken("tok", new AccessTokenAction.Administration(true))).isNull();
     }
 
-    private PersonalAccessToken publishingOnlyToken(Namespace scopeNamespace, Extension scopeExtension) {
+    private PersonalAccessToken publishOnlyToken(Namespace scopeNamespace, Extension scopeExtension) {
         var token = activeUnrestrictedToken();
         token.setType(PersonalAccessTokenType.LLP);
         token.setUser(new UserData());

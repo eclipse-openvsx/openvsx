@@ -45,6 +45,61 @@ class AccessTokenConfigTest {
             .withUserConfiguration(AccessTokenConfig.class);
 
     @Test
+    void offersTheExpirationChoicesOnlyWhenTokensExpire() {
+        contextRunner.run(context -> {
+            var config = context.getBean(AccessTokenConfig.class);
+            assertThat(config.getExpirationDayChoices()).containsExactly(7, 30, 90, 180, 365);
+            assertThat(config.getExpirationDays()).isEqualTo(90);
+        });
+        contextRunner.withPropertyValues("ovsx.access-token.expiration=0").run(context -> {
+            var config = context.getBean(AccessTokenConfig.class);
+            assertThat(config.getExpirationDayChoices()).isEmpty();
+            assertThat(config.getExpirationDays()).isNull();
+        });
+    }
+
+    @Test
+    void hasACreationMessageOnlyWhenOneIsConfigured() {
+        contextRunner
+                .run(context -> assertThat(context.getBean(AccessTokenConfig.class).getCreationMessage()).isNull());
+        contextRunner.withPropertyValues("ovsx.access-token.creation-message= ")
+                .run(context -> assertThat(context.getBean(AccessTokenConfig.class).getCreationMessage()).isNull());
+        contextRunner.withPropertyValues("ovsx.access-token.creation-message=Read the token policy first.")
+                .run(
+                        context -> assertThat(context.getBean(AccessTokenConfig.class).getCreationMessage())
+                                .isEqualTo("Read the token policy first."));
+    }
+
+    @Test
+    void hasAPageMessageOnlyWhenOneIsConfigured() {
+        contextRunner.run(context -> assertThat(context.getBean(AccessTokenConfig.class).getPageMessage()).isNull());
+        contextRunner.withPropertyValues("ovsx.access-token.page-message=Tokens are for publishing.")
+                .run(
+                        context -> assertThat(context.getBean(AccessTokenConfig.class).getPageMessage())
+                                .isEqualTo("Tokens are for publishing."));
+    }
+
+    @Test
+    void hasAPagePromoOnlyWhenOneIsConfigured() {
+        contextRunner.run(context -> assertThat(context.getBean(AccessTokenConfig.class).getPagePromo()).isNull());
+        contextRunner.withPropertyValues("ovsx.access-token.page-promo=Try trusted publishing.")
+                .run(
+                        context -> assertThat(context.getBean(AccessTokenConfig.class).getPagePromo())
+                                .isEqualTo("Try trusted publishing."));
+    }
+
+    @Test
+    void offersTheConfiguredExpirationAmongTheChoices() {
+        contextRunner.withPropertyValues("ovsx.access-token.expiration=P45D").run(context -> {
+            var config = context.getBean(AccessTokenConfig.class);
+            assertThat(config.getExpirationDayChoices()).containsExactly(7, 30, 45, 90, 180, 365);
+            assertThat(config.getExpirationDays()).isEqualTo(45);
+        });
+        contextRunner.withPropertyValues("ovsx.access-token.expiration=PT12H")
+                .run(context -> assertThat(context.getBean(AccessTokenConfig.class).getExpirationDays()).isEqualTo(1));
+    }
+
+    @Test
     void hasNoKeyringByDefault() {
         contextRunner.run(context -> {
             var config = context.getBean(AccessTokenConfig.class);

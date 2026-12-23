@@ -40,6 +40,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import org.eclipse.openvsx.ExtensionService;
 import org.eclipse.openvsx.ExtensionValidator;
@@ -824,11 +826,20 @@ public class AdminService {
 
     public UserData checkAdminUser(String tokenValue) {
         var user = Optional.ofNullable(tokenValue)
-                .map(tv -> tokens.useAccessToken(tv, new AccessTokenAction.Administration()))
+                .map(tv -> tokens.useAccessToken(tv, administrationAction()))
                 .map(AccessTokenAuthentication::userData)
                 .orElse(null);
 
         return checkAdminUser(user);
+    }
+
+    // Only a GET or HEAD request counts as a read, so a read-only token cannot reach anything that writes;
+    // a call made outside a request is treated as a write.
+    private static AccessTokenAction.Administration administrationAction() {
+        var method = RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
+                ? attributes.getRequest().getMethod()
+                : null;
+        return new AccessTokenAction.Administration(!"GET".equals(method) && !"HEAD".equals(method));
     }
 
     private UserData checkAdminUser(UserData user) {
@@ -861,7 +872,7 @@ public class AdminService {
 
     public UserData checkPermission(String tokenValue, Permission required) {
         var user = Optional.ofNullable(tokenValue)
-                .map(tv -> tokens.useAccessToken(tv, new AccessTokenAction.Administration()))
+                .map(tv -> tokens.useAccessToken(tv, administrationAction()))
                 .map(AccessTokenAuthentication::userData)
                 .orElse(null);
 

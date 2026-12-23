@@ -44,6 +44,7 @@ import org.eclipse.openvsx.entities.ExtensionScan;
 import org.eclipse.openvsx.entities.ExtensionVersion;
 import org.eclipse.openvsx.entities.Namespace;
 import org.eclipse.openvsx.entities.NamespaceMembership;
+import org.eclipse.openvsx.entities.PersonalAccessTokenAccess;
 import org.eclipse.openvsx.entities.PersonalAccessTokenType;
 import org.eclipse.openvsx.entities.ScanStatus;
 import org.eclipse.openvsx.entities.UserData;
@@ -168,8 +169,17 @@ public class UserAPI {
         json.setPermissions(permissionRegistry.registeredNames(user));
         json.setTokensUrl(createApiUrl(serverUrl, "user", "tokens"));
         json.setCreateTokenUrl(createApiUrl(serverUrl, "user", "token", "create"));
+        addTokenSettings(json);
         publisherAgreements.enrichUserJson(json, user);
         return json;
+    }
+
+    private void addTokenSettings(UserJson json) {
+        json.setTokenExpirationDays(tokens.getExpirationDayChoices());
+        json.setTokenExpirationDefaultDays(tokens.getDefaultExpirationDays());
+        json.setTokenCreationMessage(tokens.getCreationMessage());
+        json.setTokenPageMessage(tokens.getPageMessage());
+        json.setTokenPagePromo(tokens.getPagePromo());
     }
 
     @GetMapping(
@@ -212,12 +222,26 @@ public class UserAPI {
             @RequestParam(required = false) String description,
             @RequestParam(required = false) String namespace,
             @RequestParam(required = false) String extension,
-            @RequestParam(required = false) boolean publishingOnly
+            @RequestParam String access,
+            @RequestParam(required = false) Integer expiresInDays
     ) {
         if (description != null && description.length() > TOKEN_DESCRIPTION_SIZE) {
             var json = AccessTokenJson
                     .error("The description must not be longer than " + TOKEN_DESCRIPTION_SIZE + " characters.");
             return new ResponseEntity<>(json, HttpStatus.BAD_REQUEST);
+        }
+        var tokenAccess = PersonalAccessTokenAccess.fromValue(access);
+        if (tokenAccess == null) {
+            return new ResponseEntity<>(
+                    AccessTokenJson.error("The access must be one of readOnly, publishOnly or readWrite."),
+                    HttpStatus.BAD_REQUEST);
+        }
+        var expirationChoices = tokens.getExpirationDayChoices();
+        if (expiresInDays != null && !expirationChoices.contains(expiresInDays)) {
+            var message = expirationChoices.isEmpty()
+                    ? "Access tokens do not expire on this server."
+                    : "The expiration must be one of " + expirationChoices + " days.";
+            return new ResponseEntity<>(AccessTokenJson.error(message), HttpStatus.BAD_REQUEST);
         }
         var user = users.findLoggedInUser();
         if (user == null) {
@@ -254,7 +278,13 @@ public class UserAPI {
         }
 
         return new ResponseEntity<>(
-                tokens.createLongLivedAccessToken(user, description, scopeNamespace, scopeExtension, publishingOnly),
+                tokens.createLongLivedAccessToken(
+                        user,
+                        description,
+                        scopeNamespace,
+                        scopeExtension,
+                        tokenAccess,
+                        expiresInDays),
                 HttpStatus.CREATED);
     }
 
@@ -701,6 +731,7 @@ public class UserAPI {
             json.setPermissions(permissionRegistry.registeredNames(user));
             json.setTokensUrl(createApiUrl(serverUrl, "user", "tokens"));
             json.setCreateTokenUrl(createApiUrl(serverUrl, "user", "token", "create"));
+            addTokenSettings(json);
             publisherAgreements.sign(user, json);
 
             return ResponseEntity.ok(json);

@@ -89,6 +89,17 @@ public sealed interface AccessTokenScope {
     }
 
     /**
+     * Read-only scope; allows only actions that do not need write access.
+     */
+    record ReadOnly() implements AccessTokenScope {
+        @Override
+        public boolean allowsAction(AccessTokenAction accessTokenAction) {
+            requireNonNull(accessTokenAction);
+            return !accessTokenAction.needsWriteAccess();
+        }
+    }
+
+    /**
      * Concatenates scopes with logical {@code AND}. Enforces both scopes are allowing action.
      */
     record AndScoped(AccessTokenScope one, AccessTokenScope second) implements AccessTokenScope {

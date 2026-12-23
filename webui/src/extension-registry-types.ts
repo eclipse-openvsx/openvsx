@@ -224,6 +224,16 @@ export interface UserData {
         loginProviderName?: string;
     };
     additionalLogins?: UserData[];
+    /** Lifetimes, in days, offered for a new access token; empty or absent when tokens do not expire. */
+    tokenExpirationDays?: number[];
+    /** The configured lifetime in days, applied when a new access token does not name one. */
+    tokenExpirationDefaultDays?: number;
+    /** Markdown the server asks to show where an access token is created; absent when there is none. */
+    tokenCreationMessage?: string;
+    /** Markdown the server asks to show in place of the access tokens page's own description. */
+    tokenPageMessage?: string;
+    /** Markdown the server asks to promote in a highlighted box on the access tokens page. */
+    tokenPagePromo?: string;
 }
 
 /**
@@ -273,6 +283,9 @@ export function isEqualUser(u1: UserData, u2: UserData): boolean {
     return u1.loginName === u2.loginName;
 }
 
+/** What a personal access token may do. */
+export type AccessTokenAccess = 'readOnly' | 'publishOnly' | 'readWrite';
+
 export interface PersonalAccessToken {
     id: number;
     value?: string;
@@ -282,7 +295,7 @@ export interface PersonalAccessToken {
     notified?: boolean;
     description: string;
     deleteTokenUrl: UrlString;
-    publishingOnly?: boolean;
+    access?: AccessTokenAccess;
     scopeNamespace?: string;
     scopeExtension?: string;
 }
