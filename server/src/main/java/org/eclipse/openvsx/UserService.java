@@ -26,6 +26,7 @@ import org.apache.tika.Tika;
 import org.apache.tika.mime.MediaType;
 import org.apache.tika.mime.MimeTypeException;
 import org.apache.tika.mime.MimeTypes;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +55,9 @@ import org.eclipse.openvsx.util.*;
 public class UserService {
 
     private final Logger logger = LoggerFactory.getLogger(UserService.class);
+
+    // The length of user_data.login_name.
+    private static final int LOGIN_NAME_MAX_LENGTH = 255;
 
     private final EntityManager entityManager;
     private final RepositoryService repositories;
@@ -328,58 +332,121 @@ public class UserService {
     /**
      * Creates or updates a user after a successful OAuth2 dance.
      * <p>
-     * The provided user must have an {code authId} being set.
+     * The user is identified by the provider's {@code authId}, which survives a rename of the login
+     * name, so a renamed user keeps their account. The provided user must have an {@code authId} set.
      *
      * @param newUser the user data as mapped from the provided oauth2 attributes
-     * @return a new persisted user object if no user with the same login is present, otherwise
+     * @return a new persisted user object if no user with the same auth ID is present, otherwise
      * an updated user object with information from the oauth2 attributes
      */
     @Transactional
     public UserData upsertUser(UserData newUser) {
-        var userData = repositories.findUserByLoginName(newUser.getProvider(), newUser.getLoginName());
+        var userData = findLoginUser(newUser);
         if (userData == null) {
-            entityManager.persist(newUser);
-            userData = newUser;
-        } else {
-            // check that the existing auth ID matches the newly passed one to prevent account takeover attempts
-            if (!userData.getAuthId().equals(newUser.getAuthId())) {
-                logger.error(
-                        "Login attempt by user '{}' with authId '{}' which does not match existing authId '{}'," +
-                                "potential account takeover attempt, disallowing login",
-                        newUser.getLoginName(),
-                        newUser.getAuthId(),
-                        userData.getAuthId());
-                throw new AuthenticationServiceException(
-                        "Could not login due to an existing user account with the same name. " +
-                                "Please contact support for details.");
-            }
-            var updated = false;
-            if (!Strings.CS.equals(userData.getLoginName(), newUser.getLoginName())) {
-                userData.setLoginName(newUser.getLoginName());
-                updated = true;
-            }
-            if (!Strings.CS.equals(userData.getFullName(), newUser.getFullName())) {
-                userData.setFullName(newUser.getFullName());
-                updated = true;
-            }
-            if (!Strings.CS.equals(userData.getEmail(), newUser.getEmail())) {
-                userData.setEmail(newUser.getEmail());
-                updated = true;
-            }
-            if (!Strings.CS.equals(userData.getProviderUrl(), newUser.getProviderUrl())) {
-                userData.setProviderUrl(newUser.getProviderUrl());
-                updated = true;
-            }
-            if (!Strings.CS.equals(userData.getAvatarUrl(), newUser.getAvatarUrl())) {
-                userData.setAvatarUrl(newUser.getAvatarUrl());
-                updated = true;
-            }
-            if (updated) {
-                cache.evictExtensionJsons(userData);
+            var holder = repositories.findUserByLoginName(newUser.getProvider(), newUser.getLoginName());
+            // An overlapping first login of the same user can have created the account since the lookup.
+            if (holder != null && newUser.getAuthId().equals(holder.getAuthId())) {
+                userData = holder;
+            } else {
+                if (holder != null) {
+                    releaseLoginName(holder, newUser);
+                }
+                entityManager.persist(newUser);
+                return newUser;
             }
         }
 
+        var updated = false;
+        if (!Strings.CS.equals(userData.getLoginName(), newUser.getLoginName())) {
+            logger.info(
+                    "User {} renamed from '{}' to '{}'",
+                    userData.getId(),
+                    userData.getLoginName(),
+                    newUser.getLoginName());
+            var holder = repositories.findUserByLoginName(newUser.getProvider(), newUser.getLoginName());
+            if (holder != null && holder.getId() != userData.getId()) {
+                releaseLoginName(holder, newUser);
+            }
+            userData.setLoginName(newUser.getLoginName());
+            updated = true;
+        }
+        if (!Strings.CS.equals(userData.getFullName(), newUser.getFullName())) {
+            userData.setFullName(newUser.getFullName());
+            updated = true;
+        }
+        if (!Strings.CS.equals(userData.getEmail(), newUser.getEmail())) {
+            userData.setEmail(newUser.getEmail());
+            updated = true;
+        }
+        if (!Strings.CS.equals(userData.getProviderUrl(), newUser.getProviderUrl())) {
+            userData.setProviderUrl(newUser.getProviderUrl());
+            updated = true;
+        }
+        if (!Strings.CS.equals(userData.getAvatarUrl(), newUser.getAvatarUrl())) {
+            userData.setAvatarUrl(newUser.getAvatarUrl());
+            updated = true;
+        }
+        if (updated) {
+            cache.evictExtensionJsons(userData);
+        }
+
         return userData;
+    }
+
+    /**
+     * Renames before auth IDs were used left some users with several accounts: the one with the
+     * current login name wins, else the newest, which is the one they last got.
+     */
+    private @Nullable UserData findLoginUser(UserData newUser) {
+        // A null auth ID would match every account without one, such as mirrored users.
+        if (newUser.getAuthId() == null) {
+            throw new AuthenticationServiceException("Invalid login: missing user ID.");
+        }
+        var candidates = repositories.findUsersByAuthId(newUser.getProvider(), newUser.getAuthId());
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        return candidates.stream()
+                .filter(user -> Strings.CS.equals(user.getLoginName(), newUser.getLoginName()))
+                .findFirst()
+                .orElseGet(() -> {
+                    if (candidates.size() > 1) {
+                        logger.warn(
+                                "User with auth ID '{}' has {} accounts, renaming the newest, {}, to '{}'",
+                                newUser.getAuthId(),
+                                candidates.size(),
+                                candidates.getFirst().getId(),
+                                newUser.getLoginName());
+                    }
+                    return candidates.getFirst();
+                });
+    }
+
+    /**
+     * Frees the login name from another account, whose owner renamed or deleted it at the provider.
+     * That account gets a name their next login replaces: GitHub logins cannot contain {@code ~}, and
+     * a random suffix avoids a provider that allows it.
+     */
+    private void releaseLoginName(UserData holder, UserData newUser) {
+        var suffix = "~renamed-" + holder.getId();
+        var parkedName = parkedName(holder.getLoginName(), suffix);
+        if (repositories.findUserByLoginName(holder.getProvider(), parkedName) != null) {
+            parkedName = parkedName(holder.getLoginName(), suffix + "-" + UUID.randomUUID());
+        }
+        logger.info(
+                "Login name '{}' moves to auth ID '{}'; renaming user {} to '{}'",
+                newUser.getLoginName(),
+                newUser.getAuthId(),
+                holder.getId(),
+                parkedName);
+        holder.setLoginName(parkedName);
+        cache.evictExtensionJsons(holder);
+        // Hibernate flushes inserts before updates, so the name must be free before it is reused.
+        entityManager.flush();
+    }
+
+    private String parkedName(String loginName, String suffix) {
+        return StringUtils.left(loginName, LOGIN_NAME_MAX_LENGTH - suffix.length()) + suffix;
     }
 
     public Map<String, String> getLoginProviders() {

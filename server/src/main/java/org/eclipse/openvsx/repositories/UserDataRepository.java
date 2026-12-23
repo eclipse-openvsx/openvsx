@@ -25,6 +25,8 @@ public interface UserDataRepository extends Repository<UserData, Long> {
 
     UserData findByProviderAndLoginName(String provider, String loginName);
 
+    List<UserData> findByProviderAndAuthIdOrderByIdDesc(String provider, String authId);
+
     List<UserData> findByIdIn(Collection<Long> ids);
 
     // The steps of one user's publisher agreement take this lock to serialize against each other. FOR NO

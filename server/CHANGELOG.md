@@ -6,6 +6,10 @@ Releases up to and including v1.2.0 were backfilled from the GitHub release note
 
 ## [next] (unreleased)
 
+### Changed
+
+- Login identifies a user by the provider's user ID instead of the login name, so a user who renames their account at the provider keeps their namespaces and tokens; a login name now held by another account no longer refuses the login, but renames that account to `<name>~renamed-<id>` until its owner logs in again ([#1802](https://github.com/eclipse-openvsx/openvsx/issues/1802))
+
 ### Fixed
 
 - `/vscode/gallery/{namespace}/{extension}/latest` is cached under one key whatever the case of the names in the request, so a differently-cased URL, as VSCodium builds from the manifest, no longer serves the previous version for up to an hour after a publish ([#2522](https://github.com/eclipse-openvsx/openvsx/issues/2522))

@@ -69,28 +69,137 @@ class UserServiceTest {
     @Autowired
     CacheService cache;
 
-    @Test
-    void testUpsertUserMatchingAuthId() {
-        var testAuthId = "test-auth-id";
-        Mockito.when(repositories.findUserByLoginName(anyString(), anyString())).thenReturn(mockUser(testAuthId));
+    @Autowired
+    EntityManager entityManager;
 
-        var updated = mockUser(testAuthId);
-        assertEquals(updated, users.upsertUser(updated), "Should succeed as there were no changes to the entity");
+    @Test
+    void upsertUserReturnsTheUnchangedUserWithTheSameAuthId() {
+        var existing = mockUser("auth-1");
+        Mockito.when(repositories.findUsersByAuthId("example", "auth-1")).thenReturn(List.of(existing));
+
+        assertSame(existing, users.upsertUser(mockUser("auth-1")));
+        verify(entityManager, never()).persist(any());
+        verify(cache, never()).evictExtensionJsons(any(UserData.class));
     }
 
     @Test
-    void testUpsertUserNonMatchingAuthId() {
-        var testAuthId = "test-auth-id";
-        Mockito.when(repositories.findUserByLoginName(anyString(), anyString())).thenReturn(mockUser(testAuthId));
+    void upsertUserRefusesALoginWithoutAuthId() {
+        assertThrows(AuthenticationServiceException.class, () -> users.upsertUser(mockUser(0, "new_user", null)));
+        verify(repositories, never()).findUsersByAuthId(any(), any());
+        verify(entityManager, never()).persist(any());
+    }
 
-        var updated = mockUser("some-other-id");
-        var exception = assertThrows(
-                AuthenticationServiceException.class,
-                () -> users.upsertUser(updated),
-                "Should succeed as there were no changes to the entity");
-        assertTrue(
-                exception.getMessage().startsWith("Could not login due to an existing"),
-                "Exception should pertain to mismatch of GitHub ID");
+    @Test
+    void upsertUserCreatesAUserForANewAuthId() {
+        var newUser = mockUser(0, "new_user", "auth-1");
+
+        assertSame(newUser, users.upsertUser(newUser));
+        verify(entityManager).persist(newUser);
+    }
+
+    @Test
+    void upsertUserRenamesTheAccountOfARenamedUser() {
+        var existing = mockUser(1, "old_name", "auth-1");
+        Mockito.when(repositories.findUsersByAuthId("example", "auth-1")).thenReturn(List.of(existing));
+
+        var result = users.upsertUser(mockUser(0, "new_name", "auth-1"));
+
+        assertSame(existing, result);
+        assertEquals("new_name", result.getLoginName());
+        verify(entityManager, never()).persist(any());
+        verify(cache).evictExtensionJsons(existing);
+    }
+
+    @Test
+    void upsertUserMovesTheNameOffTheAccountOfItsFormerOwnerForANewUser() {
+        var formerOwner = mockUser(7, "taken_name", "auth-old");
+        Mockito.when(repositories.findUserByLoginName("example", "taken_name")).thenReturn(formerOwner);
+        var newUser = mockUser(0, "taken_name", "auth-new");
+
+        assertSame(newUser, users.upsertUser(newUser));
+
+        assertEquals("taken_name~renamed-7", formerOwner.getLoginName());
+        verify(cache).evictExtensionJsons(formerOwner);
+        var order = Mockito.inOrder(entityManager);
+        order.verify(entityManager).flush();
+        order.verify(entityManager).persist(newUser);
+    }
+
+    @Test
+    void upsertUserMovesTheNameOffTheAccountOfItsFormerOwnerForARenamedUser() {
+        var existing = mockUser(1, "old_name", "auth-1");
+        Mockito.when(repositories.findUsersByAuthId("example", "auth-1")).thenReturn(List.of(existing));
+        var formerOwner = mockUser(7, "new_name", "auth-old");
+        Mockito.when(repositories.findUserByLoginName("example", "new_name")).thenReturn(formerOwner);
+
+        var result = users.upsertUser(mockUser(0, "new_name", "auth-1"));
+
+        assertSame(existing, result);
+        assertEquals("new_name", result.getLoginName());
+        assertEquals("new_name~renamed-7", formerOwner.getLoginName());
+        verify(entityManager).flush();
+    }
+
+    @Test
+    void upsertUserReusesTheAccountAnOverlappingFirstLoginOfTheSameUserCreated() {
+        var created = mockUser(7, "new_user", "auth-1");
+        Mockito.when(repositories.findUserByLoginName("example", "new_user")).thenReturn(created);
+
+        var result = users.upsertUser(mockUser(0, "new_user", "auth-1"));
+
+        assertSame(created, result);
+        assertEquals("new_user", created.getLoginName());
+        verify(entityManager, never()).persist(any());
+    }
+
+    @Test
+    void upsertUserKeepsTheParkedNameWithinTheColumnLength() {
+        var longName = "a".repeat(255);
+        var formerOwner = mockUser(7, longName, "auth-old");
+        Mockito.when(repositories.findUserByLoginName("example", longName)).thenReturn(formerOwner);
+
+        users.upsertUser(mockUser(0, longName, "auth-new"));
+
+        assertEquals(255, formerOwner.getLoginName().length());
+        assertTrue(formerOwner.getLoginName().endsWith("~renamed-7"));
+    }
+
+    @Test
+    void upsertUserPicksAnotherParkedNameWhenTheProviderAllowsTheFirst() {
+        var formerOwner = mockUser(7, "taken_name", "auth-old");
+        Mockito.when(repositories.findUserByLoginName("example", "taken_name")).thenReturn(formerOwner);
+        Mockito.when(repositories.findUserByLoginName("example", "taken_name~renamed-7"))
+                .thenReturn(mockUser(8, "taken_name~renamed-7", "auth-other"));
+
+        users.upsertUser(mockUser(0, "taken_name", "auth-new"));
+
+        assertTrue(formerOwner.getLoginName().startsWith("taken_name~renamed-7-"));
+    }
+
+    @Test
+    void upsertUserPicksTheAccountWithTheCurrentNameAmongSeveralWithTheSameAuthId() {
+        var newer = mockUser(3, "second_name", "auth-1");
+        var older = mockUser(2, "first_name", "auth-1");
+        Mockito.when(repositories.findUsersByAuthId("example", "auth-1")).thenReturn(List.of(newer, older));
+
+        var result = users.upsertUser(mockUser(0, "first_name", "auth-1"));
+
+        assertSame(older, result);
+        assertEquals("second_name", newer.getLoginName());
+    }
+
+    @Test
+    void upsertUserRenamesTheNewestAccountAmongSeveralWithTheSameAuthId() {
+        var newer = mockUser(3, "second_name", "auth-1");
+        var older = mockUser(2, "first_name", "auth-1");
+        Mockito.when(repositories.findUsersByAuthId("example", "auth-1")).thenReturn(List.of(newer, older));
+
+        var result = users.upsertUser(mockUser(0, "third_name", "auth-1"));
+
+        assertSame(newer, result);
+        assertEquals("third_name", newer.getLoginName());
+        assertEquals("first_name", older.getLoginName());
+        verify(entityManager, never()).persist(any());
     }
 
     @Test
