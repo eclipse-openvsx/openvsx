@@ -12,6 +12,7 @@ This change log covers only the command line interface (CLI) of Open VSX.
 ### Dependencies
 
 - Bump vite from 8.3.5 to 8.3.8 ([GHSA-p4f5-76q4-ffq7](https://osv.dev/vulnerability/GHSA-p4f5-76q4-ffq7))
+- Bump parse5 from 8.0.1 to 8.1.1, used by `@vscode/vsce` when packaging an extension ([CVE-2026-133245](https://www.cve.org/CVERecord?id=CVE-2026-133245), [CVE-2026-133244](https://www.cve.org/CVERecord?id=CVE-2026-133244))
 
 ## [1.5.0] - 2026-12-10
 
