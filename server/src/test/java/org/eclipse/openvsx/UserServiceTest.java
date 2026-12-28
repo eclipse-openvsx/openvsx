@@ -112,9 +112,9 @@ class UserServiceTest {
 
     @Test
     void upsertUserMovesTheNameOffTheAccountOfItsFormerOwnerForANewUser() {
-        var formerOwner = mockUser(7, "taken_name", "auth-old");
-        Mockito.when(repositories.findUserByLoginName("example", "taken_name")).thenReturn(formerOwner);
-        var newUser = mockUser(0, "taken_name", "auth-new");
+        var formerOwner = githubUser(7, "taken_name", "auth-old");
+        Mockito.when(repositories.findUserByLoginName("github", "taken_name")).thenReturn(formerOwner);
+        var newUser = githubUser(0, "taken_name", "auth-new");
 
         assertSame(newUser, users.upsertUser(newUser));
 
@@ -127,12 +127,12 @@ class UserServiceTest {
 
     @Test
     void upsertUserMovesTheNameOffTheAccountOfItsFormerOwnerForARenamedUser() {
-        var existing = mockUser(1, "old_name", "auth-1");
-        Mockito.when(repositories.findUsersByAuthId("example", "auth-1")).thenReturn(List.of(existing));
-        var formerOwner = mockUser(7, "new_name", "auth-old");
-        Mockito.when(repositories.findUserByLoginName("example", "new_name")).thenReturn(formerOwner);
+        var existing = githubUser(1, "old_name", "auth-1");
+        Mockito.when(repositories.findUsersByAuthId("github", "auth-1")).thenReturn(List.of(existing));
+        var formerOwner = githubUser(7, "new_name", "auth-old");
+        Mockito.when(repositories.findUserByLoginName("github", "new_name")).thenReturn(formerOwner);
 
-        var result = users.upsertUser(mockUser(0, "new_name", "auth-1"));
+        var result = users.upsertUser(githubUser(0, "new_name", "auth-1"));
 
         assertSame(existing, result);
         assertEquals("new_name", result.getLoginName());
@@ -155,10 +155,10 @@ class UserServiceTest {
     @Test
     void upsertUserKeepsTheParkedNameWithinTheColumnLength() {
         var longName = "a".repeat(255);
-        var formerOwner = mockUser(7, longName, "auth-old");
-        Mockito.when(repositories.findUserByLoginName("example", longName)).thenReturn(formerOwner);
+        var formerOwner = githubUser(7, longName, "auth-old");
+        Mockito.when(repositories.findUserByLoginName("github", longName)).thenReturn(formerOwner);
 
-        users.upsertUser(mockUser(0, longName, "auth-new"));
+        users.upsertUser(githubUser(0, longName, "auth-new"));
 
         assertEquals(255, formerOwner.getLoginName().length());
         assertTrue(formerOwner.getLoginName().endsWith("~renamed-7"));
@@ -166,14 +166,51 @@ class UserServiceTest {
 
     @Test
     void upsertUserPicksAnotherParkedNameWhenTheProviderAllowsTheFirst() {
-        var formerOwner = mockUser(7, "taken_name", "auth-old");
-        Mockito.when(repositories.findUserByLoginName("example", "taken_name")).thenReturn(formerOwner);
-        Mockito.when(repositories.findUserByLoginName("example", "taken_name~renamed-7"))
-                .thenReturn(mockUser(8, "taken_name~renamed-7", "auth-other"));
+        var formerOwner = githubUser(7, "taken_name", "auth-old");
+        Mockito.when(repositories.findUserByLoginName("github", "taken_name")).thenReturn(formerOwner);
+        Mockito.when(repositories.findUserByLoginName("github", "taken_name~renamed-7"))
+                .thenReturn(githubUser(8, "taken_name~renamed-7", "auth-other"));
 
-        users.upsertUser(mockUser(0, "taken_name", "auth-new"));
+        users.upsertUser(githubUser(0, "taken_name", "auth-new"));
 
         assertTrue(formerOwner.getLoginName().startsWith("taken_name~renamed-7-"));
+    }
+
+    @Test
+    void upsertUserRefusesTheNameOfAnotherAccountForAProviderOtherThanGitHub() {
+        var holder = mockUser(7, "taken_name", "auth-old");
+        Mockito.when(repositories.findUserByLoginName("example", "taken_name")).thenReturn(holder);
+
+        assertThrows(
+                AuthenticationServiceException.class,
+                () -> users.upsertUser(mockUser(0, "taken_name", "auth-new")));
+        assertEquals("taken_name", holder.getLoginName());
+        verify(entityManager, never()).persist(any());
+    }
+
+    @Test
+    void upsertUserRefusesARenameToTheNameOfAnotherAccountForAProviderOtherThanGitHub() {
+        var existing = mockUser(1, "old_name", "auth-1");
+        Mockito.when(repositories.findUsersByAuthId("example", "auth-1")).thenReturn(List.of(existing));
+        var holder = mockUser(7, "new_name", "auth-old");
+        Mockito.when(repositories.findUserByLoginName("example", "new_name")).thenReturn(holder);
+
+        assertThrows(
+                AuthenticationServiceException.class,
+                () -> users.upsertUser(mockUser(0, "new_name", "auth-1")));
+        assertEquals("new_name", holder.getLoginName());
+    }
+
+    @Test
+    void upsertUserRefusesTheNameOfAnAccountWithoutAuthId() {
+        var mirrored = githubUser(7, "taken_name", null);
+        Mockito.when(repositories.findUserByLoginName("github", "taken_name")).thenReturn(mirrored);
+
+        assertThrows(
+                AuthenticationServiceException.class,
+                () -> users.upsertUser(githubUser(0, "taken_name", "auth-new")));
+        assertEquals("taken_name", mirrored.getLoginName());
+        verify(entityManager, never()).persist(any());
     }
 
     @Test
@@ -408,6 +445,12 @@ class UserServiceTest {
 
     private UserData mockUser(String authId) {
         return mockUser(1, "test_user", authId);
+    }
+
+    private UserData githubUser(long id, String loginName, String authId) {
+        var userData = mockUser(id, loginName, authId);
+        userData.setProvider("github");
+        return userData;
     }
 
     private UserData mockUser(long id, String loginName, String authId) {

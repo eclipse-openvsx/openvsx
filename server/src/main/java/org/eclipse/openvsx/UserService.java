@@ -59,6 +59,8 @@ public class UserService {
     // The length of user_data.login_name.
     private static final int LOGIN_NAME_MAX_LENGTH = 255;
 
+    private static final String GITHUB_PROVIDER = "github";
+
     private final EntityManager entityManager;
     private final RepositoryService repositories;
     private final StorageUtilService storageUtil;
@@ -334,6 +336,7 @@ public class UserService {
      * <p>
      * The user is identified by the provider's {@code authId}, which survives a rename of the login
      * name, so a renamed user keeps their account. The provided user must have an {@code authId} set.
+     * A login name held by another account is taken over only for GitHub, otherwise the login is refused.
      *
      * @param newUser the user data as mapped from the provided oauth2 attributes
      * @return a new persisted user object if no user with the same auth ID is present, otherwise
@@ -423,11 +426,25 @@ public class UserService {
     }
 
     /**
-     * Frees the login name from another account, whose owner renamed or deleted it at the provider.
+     * Frees the login name from another account, whose owner renamed or deleted it at GitHub.
      * That account gets a name their next login replaces: GitHub logins cannot contain {@code ~}, and
-     * a random suffix avoids a provider that allows it.
+     * a random suffix avoids a login name mapping that allows it.
      */
     private void releaseLoginName(UserData holder, UserData newUser) {
+        // Only GitHub guarantees a login name belongs to one user at a time. Accounts without an
+        // auth ID (mirrored, system) are looked up by name and must keep it.
+        if (!GITHUB_PROVIDER.equals(holder.getProvider()) || holder.getAuthId() == null) {
+            logger.error(
+                    "Login attempt by user '{}' with auth ID '{}' for the name of user {} with auth ID '{}',"
+                            + " potential account takeover attempt, disallowing login",
+                    newUser.getLoginName(),
+                    newUser.getAuthId(),
+                    holder.getId(),
+                    holder.getAuthId());
+            throw new AuthenticationServiceException(
+                    "Could not login due to an existing user account with the same name. "
+                            + "Please contact support for details.");
+        }
         var suffix = "~renamed-" + holder.getId();
         var parkedName = parkedName(holder.getLoginName(), suffix);
         if (repositories.findUserByLoginName(holder.getProvider(), parkedName) != null) {
