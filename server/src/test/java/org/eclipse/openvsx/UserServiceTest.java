@@ -15,6 +15,7 @@ package org.eclipse.openvsx;
 import java.util.List;
 
 import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mockito;
@@ -36,6 +37,7 @@ import org.eclipse.openvsx.entities.UserData;
 import org.eclipse.openvsx.json.NamespaceDetailsJson;
 import org.eclipse.openvsx.repositories.RepositoryService;
 import org.eclipse.openvsx.security.OAuth2AttributesConfig;
+import org.eclipse.openvsx.security.OAuth2AttributesMapping;
 import org.eclipse.openvsx.storage.StorageUtilService;
 import org.eclipse.openvsx.util.ErrorResultException;
 
@@ -57,6 +59,13 @@ import static org.mockito.Mockito.verify;
 )
 class UserServiceTest {
 
+    private static final OAuth2AttributesMapping GITHUB_MAPPING = new OAuth2AttributesMapping(
+            "avatar_url",
+            "email",
+            "name",
+            "login",
+            "html_url");
+
     @MockitoBean
     RepositoryService repositories;
 
@@ -71,6 +80,15 @@ class UserServiceTest {
 
     @Autowired
     EntityManager entityManager;
+
+    @Autowired
+    OAuth2AttributesConfig attributesConfig;
+
+    @BeforeEach
+    void mapGitHubLikeTheDefault() {
+        Mockito.when(attributesConfig.getAttributeMapping("github")).thenReturn(GITHUB_MAPPING);
+        Mockito.when(repositories.renameUserIfNamed(any(), any(), any())).thenReturn(true);
+    }
 
     @Test
     void upsertUserReturnsTheUnchangedUserWithTheSameAuthId() {
@@ -120,8 +138,8 @@ class UserServiceTest {
 
         assertEquals("taken_name~renamed-7", formerOwner.getLoginName());
         verify(cache).evictExtensionJsons(formerOwner);
-        var order = Mockito.inOrder(entityManager);
-        order.verify(entityManager).flush();
+        var order = Mockito.inOrder(repositories, entityManager);
+        order.verify(repositories).renameUserIfNamed(formerOwner, "taken_name", "taken_name~renamed-7");
         order.verify(entityManager).persist(newUser);
     }
 
@@ -137,7 +155,7 @@ class UserServiceTest {
         assertSame(existing, result);
         assertEquals("new_name", result.getLoginName());
         assertEquals("new_name~renamed-7", formerOwner.getLoginName());
-        verify(entityManager).flush();
+        verify(repositories).renameUserIfNamed(formerOwner, "new_name", "new_name~renamed-7");
     }
 
     @Test
@@ -199,6 +217,35 @@ class UserServiceTest {
                 AuthenticationServiceException.class,
                 () -> users.upsertUser(mockUser(0, "new_name", "auth-1")));
         assertEquals("new_name", holder.getLoginName());
+    }
+
+    @Test
+    void upsertUserLeavesTheFormerOwnerAloneWhenTheyRenamedThemselvesMeanwhile() {
+        var formerOwner = githubUser(7, "taken_name", "auth-old");
+        Mockito.when(repositories.findUserByLoginName("github", "taken_name")).thenReturn(formerOwner);
+        Mockito.when(repositories.renameUserIfNamed(any(), any(), any())).thenReturn(false);
+        var newUser = githubUser(0, "taken_name", "auth-new");
+
+        assertSame(newUser, users.upsertUser(newUser));
+
+        assertEquals("taken_name", formerOwner.getLoginName());
+        verify(entityManager, never()).detach(formerOwner);
+        verify(cache, never()).evictExtensionJsons(formerOwner);
+        verify(entityManager).persist(newUser);
+    }
+
+    @Test
+    void upsertUserRefusesTheNameOfAnotherAccountWhenTheGitHubLoginNameIsMappedFromAnotherAttribute() {
+        Mockito.when(attributesConfig.getAttributeMapping("github"))
+                .thenReturn(new OAuth2AttributesMapping("avatar_url", "email", "name", "name", "html_url"));
+        var holder = githubUser(7, "Taken Name", "auth-old");
+        Mockito.when(repositories.findUserByLoginName("github", "Taken Name")).thenReturn(holder);
+
+        assertThrows(
+                AuthenticationServiceException.class,
+                () -> users.upsertUser(githubUser(0, "Taken Name", "auth-new")));
+        assertEquals("Taken Name", holder.getLoginName());
+        verify(repositories, never()).renameUserIfNamed(any(), any(), any());
     }
 
     @Test

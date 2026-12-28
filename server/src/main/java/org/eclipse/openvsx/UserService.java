@@ -60,6 +60,7 @@ public class UserService {
     private static final int LOGIN_NAME_MAX_LENGTH = 255;
 
     private static final String GITHUB_PROVIDER = "github";
+    private static final String GITHUB_LOGIN_ATTRIBUTE = "login";
 
     private final EntityManager entityManager;
     private final RepositoryService repositories;
@@ -431,9 +432,11 @@ public class UserService {
      * a random suffix avoids a login name mapping that allows it.
      */
     private void releaseLoginName(UserData holder, UserData newUser) {
-        // Only GitHub guarantees a login name belongs to one user at a time. Accounts without an
-        // auth ID (mirrored, system) are looked up by name and must keep it.
-        if (!GITHUB_PROVIDER.equals(holder.getProvider()) || holder.getAuthId() == null) {
+        // Only GitHub's login attribute names one user at a time. Accounts without an auth ID
+        // (mirrored, system) are looked up by name and must keep it.
+        if (!GITHUB_PROVIDER.equals(holder.getProvider())
+                || !GITHUB_LOGIN_ATTRIBUTE.equals(attributesConfig.getAttributeMapping(GITHUB_PROVIDER).loginName())
+                || holder.getAuthId() == null) {
             logger.error(
                     "Login attempt by user '{}' with auth ID '{}' for the name of user {} with auth ID '{}',"
                             + " potential account takeover attempt, disallowing login",
@@ -456,10 +459,14 @@ public class UserService {
                 newUser.getAuthId(),
                 holder.getId(),
                 parkedName);
-        holder.setLoginName(parkedName);
-        cache.evictExtensionJsons(holder);
-        // Hibernate flushes inserts before updates, so the name must be free before it is reused.
-        entityManager.flush();
+        // Conditional and immediate: the holder may have logged in and renamed themselves meanwhile,
+        // and the name must be free in the database before the login's own insert or update uses it.
+        if (repositories.renameUserIfNamed(holder, newUser.getLoginName(), parkedName)) {
+            // Detached, so its possibly stale copy is never written back.
+            entityManager.detach(holder);
+            holder.setLoginName(parkedName);
+            cache.evictExtensionJsons(holder);
+        }
     }
 
     private String parkedName(String loginName, String suffix) {

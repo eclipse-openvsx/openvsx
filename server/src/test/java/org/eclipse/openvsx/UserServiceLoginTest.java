@@ -19,11 +19,9 @@ import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import org.eclipse.openvsx.cache.CacheService;
 import org.eclipse.openvsx.entities.UserData;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,10 +41,6 @@ class UserServiceLoginTest extends AbstractPostgresContainerTest {
 
     @Autowired
     PlatformTransactionManager txManager;
-
-    // The real eviction queries the database, which flushes the rename early and would hide a missing flush.
-    @MockitoBean
-    CacheService cache;
 
     @Test
     void aNewUserTakesTheLoginNameOfAnotherAccount() {
