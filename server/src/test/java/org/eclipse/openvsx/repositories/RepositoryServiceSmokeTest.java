@@ -245,6 +245,8 @@ class RepositoryServiceSmokeTest extends AbstractPostgresContainerTest {
                 () -> repositories.findOrphanNamespaces(),
                 () -> repositories.findPersistedLogsAfter(NOW),
                 () -> repositories.findUserByLoginName("provider", "loginName"),
+                () -> repositories.findUsersByAuthId("provider", "authId"),
+                () -> repositories.renameUserIfNamed(userData, "loginName", "newName"),
                 () -> repositories.findUsersById(List.of(userData.getId())),
                 () -> repositories.searchUsers("search", "role", List.of("permission"), Pageable.ofSize(25)),
                 () -> repositories.findVersion("version", "targetPlatform", extension),

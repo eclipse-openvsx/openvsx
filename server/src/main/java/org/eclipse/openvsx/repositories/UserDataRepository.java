@@ -15,6 +15,7 @@ package org.eclipse.openvsx.repositories;
 import java.util.Collection;
 import java.util.List;
 
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 import org.springframework.data.repository.query.Param;
@@ -25,7 +26,13 @@ public interface UserDataRepository extends Repository<UserData, Long> {
 
     UserData findByProviderAndLoginName(String provider, String loginName);
 
+    List<UserData> findByProviderAndAuthIdOrderByIdDesc(String provider, String authId);
+
     List<UserData> findByIdIn(Collection<Long> ids);
+
+    @Modifying
+    @Query("update UserData u set u.loginName = :newName where u.id = :id and u.loginName = :oldName")
+    int renameIfNamed(@Param("id") long id, @Param("oldName") String oldName, @Param("newName") String newName);
 
     // The steps of one user's publisher agreement take this lock to serialize against each other. FOR NO
     // KEY UPDATE conflicts with itself, which is all the mutual exclusion needed, while still allowing the
