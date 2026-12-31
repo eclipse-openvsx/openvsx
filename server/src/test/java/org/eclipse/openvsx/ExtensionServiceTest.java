@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 
 import jakarta.persistence.EntityManager;
 import org.jobrunr.scheduling.JobRequestScheduler;
@@ -291,6 +292,54 @@ class ExtensionServiceTest {
     }
 
     @Test
+    void shouldNotReactivateAVersionWithoutScanThatWasNeverPublic() {
+        var user = mockUser();
+        var extVersion = mockInactiveVersionWithoutScan(user);
+
+        svc.reactivateExtensions(user);
+
+        assertThat(extVersion.isActive()).isFalse();
+    }
+
+    @Test
+    void shouldReactivateAVersionWithoutScanThatWasPublicBefore() {
+        var user = mockUser();
+        var extVersion = mockInactiveVersionWithoutScan(user);
+        mockLatestChange(extVersion, ExtensionVersionState.INACTIVE);
+
+        svc.reactivateExtensions(user);
+
+        assertThat(extVersion.isActive()).isTrue();
+    }
+
+    @Test
+    void shouldReactivateAVersionWithoutScanThatWasPublicUnderAFormerNamespace() {
+        var user = mockUser();
+        var extVersion = mockInactiveVersionWithoutScan(user);
+        // renaming the namespace withdraws the old name and reports nothing new for an inactive version
+        mockLatestChange(extVersion, ExtensionVersionState.REMOVED);
+
+        svc.reactivateExtensions(user);
+
+        assertThat(extVersion.isActive()).isTrue();
+    }
+
+    private void mockLatestChange(ExtensionVersion extVersion, ExtensionVersionState state) {
+        var change = new ExtensionVersionChange();
+        change.setState(state);
+        Mockito.when(repositories.findLatestExtensionVersionChange(extVersion)).thenReturn(Optional.of(change));
+    }
+
+    private ExtensionVersion mockInactiveVersionWithoutScan(UserData user) {
+        var extension = mockExtension();
+        var extVersion = plainExtensionVersion(extension, "1.1.0");
+        extVersion.setActive(false);
+        extension.getVersions().add(extVersion);
+        Mockito.when(repositories.findVersionsByUser(user, false)).thenReturn(Streamable.of(extVersion));
+        return extVersion;
+    }
+
+    @Test
     void shouldNotReactivateRemovedVersions() {
         var user = mockUser();
         var ext = mockExtension();
@@ -369,7 +418,12 @@ class ExtensionServiceTest {
         assertNonUtf8ManifestRejected();
         Mockito.verify(scanService, Mockito.never()).initializeScan(Mockito.any(), Mockito.any());
         Mockito.verify(publishHandler, Mockito.never())
-                .createExtensionVersion(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
+                .createExtensionVersion(
+                        Mockito.any(),
+                        Mockito.any(),
+                        Mockito.any(),
+                        Mockito.anyBoolean(),
+                        Mockito.any());
     }
 
     private void assertNonUtf8ManifestRejected() {

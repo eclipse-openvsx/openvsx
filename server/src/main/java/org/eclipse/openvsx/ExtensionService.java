@@ -107,7 +107,7 @@ public class ExtensionService {
             String timestamp
     ) {
         try (var processor = new ExtensionProcessor(extensionFile)) {
-            doPublish(processor, binaryName, au, TimeUtil.fromUTCString(timestamp), false);
+            doPublish(processor, binaryName, au, TimeUtil.fromUTCString(timestamp), false, null);
         }
         publishHandler.mirror(extensionFile, signatureName);
         return extensionFile.getResource().getExtension();
@@ -167,7 +167,7 @@ public class ExtensionService {
         } else {
             try {
                 processor.requireUtf8VsixManifest();
-                doPublish(processor, null, au, TimeUtil.getCurrentUTC(), true);
+                doPublish(processor, null, au, TimeUtil.getCurrentUTC(), true, null);
             } catch (ErrorResultException exc) {
                 // In case publication fails early on we need to
                 // delete the temporary extension file, otherwise
@@ -198,7 +198,7 @@ public class ExtensionService {
 
             scanService.runValidation(scan, extensionFile, au.userData());
 
-            doPublish(processor, null, au, TimeUtil.getCurrentUTC(), true);
+            doPublish(processor, null, au, TimeUtil.getCurrentUTC(), true, scan);
 
             // Publish async handles requesting the long-running scans
             publishHandler.publishAsync(extensionFile, this, scan);
@@ -229,10 +229,11 @@ public class ExtensionService {
             String binaryName,
             AuthenticatedUser au,
             LocalDateTime timestamp,
-            boolean checkDependencies
+            boolean checkDependencies,
+            @Nullable ExtensionScan scan
     ) {
         var extVersion = publishHandler
-                .createExtensionVersion(processor, au, timestamp, checkDependencies);
+                .createExtensionVersion(processor, au, timestamp, checkDependencies, scan);
         var download = processor.getBinary(extVersion, binaryName);
         processor.getExtensionFile().setResource(download);
     }
@@ -295,9 +296,10 @@ public class ExtensionService {
         }
 
         var scan = repositories.findLatestExtensionScan(extVersion);
-        // if no scan could be found, scanning is disabled, so allow reactivation
+        // Without a scan nothing vouches for the version, so only one that was public before may come back,
+        // under a former namespace too.
         if (scan == null) {
-            return true;
+            return repositories.findLatestExtensionVersionChange(extVersion).isPresent();
         }
 
         // check if the scan has passed

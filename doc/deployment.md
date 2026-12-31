@@ -168,3 +168,23 @@ Migration `V1_87` builds three indexes with `CREATE INDEX CONCURRENTLY`, so writ
 Flyway runs this migration outside a transaction and takes its lock per session rather than per transaction (`FlywayConfig`). Connect the server to PostgreSQL directly or through a pooler in session mode: with transaction pooling, such as PgBouncer's `pool_mode = transaction`, a session lock does not reliably keep two instances from migrating at once.
 
 An instance stopped mid-build leaves an invalid index behind, which the migration drops and rebuilds on the next start. If a build fails with an error instead, Flyway records `V1_87` as failed and refuses to start until `flyway repair` removes that record; the next start then runs the migration again.
+
+## Extension Scan Names
+
+Extension scans are matched to extension versions by name. Up to 1.5.0, a scan was stored under the names as spelled in the uploaded package, so it is not found if their case differs from the registered namespace and extension. New scans use the registered names; no migration changes the existing ones.
+
+If `ovsx.scanning.enabled` is or was set, run this once after every instance has been upgraded. It only changes scans whose names differ, and can be repeated:
+
+```sql
+UPDATE extension_scan s
+SET namespace_name = n.name,
+    extension_name = e.name
+FROM namespace n, extension e, extension_version v
+WHERE lower(n.name) = lower(s.namespace_name)
+  AND e.namespace_id = n.id
+  AND lower(e.name) = lower(s.extension_name)
+  AND v.extension_id = e.id
+  AND v.version = s.extension_version
+  AND v.target_platform = s.target_platform
+  AND (s.namespace_name <> n.name OR s.extension_name <> e.name);
+```

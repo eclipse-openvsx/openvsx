@@ -139,7 +139,7 @@ class PublishExtensionVersionHandlerTest {
 
             var capturedExtension = ArgumentCaptor.forClass(Extension.class);
 
-            var result = handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false);
+            var result = handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false, null);
 
             verify(entityManager).persist(capturedExtension.capture());
             verify(entityManager).persist(metadata);
@@ -147,6 +147,50 @@ class PublishExtensionVersionHandlerTest {
             assertThat(result.getPublishedBy()).isEqualTo(user);
             assertThat(result.getExtension()).isSameAs(capturedExtension.getValue());
             assertThat(result.getExtension().getNamespace()).isSameAs(namespace);
+        }
+    }
+
+    @Test
+    void shouldStoreTheScanUnderTheNamesOfTheCreatedVersion() throws IOException {
+        try (var processor = org.mockito.Mockito.mock(ExtensionProcessor.class)) {
+            var metadata = mockExtensionVersion("Publisher", "Demo", "2.0.0", null, processor);
+
+            when(processor.getExtensionDependencies()).thenReturn(List.of());
+            when(processor.getBundledExtensions()).thenReturn(List.of());
+            when(processor.getPackageMetadata()).thenReturn(
+                    new ExtensionProcessor.PackageMetadata(
+                            "Publisher",
+                            "Demo",
+                            "2.0.0",
+                            "Demo OK"));
+
+            var namespace = buildNamespace("publisher");
+            var user = new UserData();
+            // created by a concurrent publication after the scan was initialized
+            var extension = new Extension();
+            extension.setName("demo");
+            extension.setNamespace(namespace);
+            var scan = new ExtensionScan();
+            scan.setNamespaceName("Publisher");
+            scan.setExtensionName("Demo");
+
+            when(repositories.findNamespace("Publisher")).thenReturn(namespace);
+            when(users.hasPublishPermission(user, namespace)).thenReturn(true);
+            when(validator.validateExtensionVersion("2.0.0")).thenReturn(Optional.empty());
+            when(validator.validateExtensionName("Demo")).thenReturn(Optional.empty());
+            when(validator.validateMetadata(metadata)).thenReturn(List.of());
+            when(repositories.findExtensionForUpdate("Demo", "publisher")).thenReturn(extension);
+
+            handler.createExtensionVersion(
+                    processor,
+                    new LoggedInAuthentication(user),
+                    LocalDateTime.now(),
+                    false,
+                    scan);
+
+            assertThat(scan.getNamespaceName()).isEqualTo("publisher");
+            assertThat(scan.getExtensionName()).isEqualTo("demo");
+            verify(repositories).saveExtensionScan(scan);
         }
     }
 
@@ -171,7 +215,7 @@ class PublishExtensionVersionHandlerTest {
             when(validator.validateExtensionVersion("2.0.0")).thenReturn(Optional.empty());
             when(validator.validateExtensionName("demo")).thenReturn(Optional.empty());
 
-            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false))
+            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false, null))
                     .isInstanceOf(ErrorResultException.class)
                     .hasMessageContaining("known malicious extension");
         }
@@ -199,7 +243,7 @@ class PublishExtensionVersionHandlerTest {
             when(validator.validateExtensionVersion("2.0.0")).thenReturn(Optional.empty());
             when(validator.validateExtensionName("demo")).thenReturn(Optional.empty());
 
-            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false))
+            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false, null))
                     .isInstanceOf(ErrorResultException.class)
                     .hasMessageContaining("known malicious extension");
         }
@@ -233,7 +277,7 @@ class PublishExtensionVersionHandlerTest {
             when(validator.validateMetadata(metadata)).thenReturn(List.of());
             when(repositories.findExtensionForUpdate("demo", "publisher")).thenReturn(null);
 
-            var result = handler.createExtensionVersion(processor, ata, LocalDateTime.now(), false);
+            var result = handler.createExtensionVersion(processor, ata, LocalDateTime.now(), false, null);
 
             assertThat(result.getPublishedWithTt()).isEqualTo(PersonalAccessTokenType.TPT);
             // A one-time token is deleted as it is used, before this row is written, so referencing it
@@ -270,7 +314,7 @@ class PublishExtensionVersionHandlerTest {
             when(validator.validateMetadata(metadata)).thenReturn(List.of());
             when(repositories.findExtensionForUpdate("demo", "publisher")).thenReturn(null);
 
-            var result = handler.createExtensionVersion(processor, ata, LocalDateTime.now(), false);
+            var result = handler.createExtensionVersion(processor, ata, LocalDateTime.now(), false, null);
 
             assertThat(result.getPublishedWithId()).isEqualTo(42L);
         }
@@ -313,7 +357,7 @@ class PublishExtensionVersionHandlerTest {
                 return null;
             }).when(processor).getFileResources(any(), any());
 
-            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false))
+            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false, null))
                     .isInstanceOf(ErrorResultException.class)
                     .hasMessageContaining(maliciousName);
 
@@ -360,7 +404,7 @@ class PublishExtensionVersionHandlerTest {
                 return null;
             }).when(processor).getFileResources(any(), any());
 
-            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false))
+            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false, null))
                     .isInstanceOf(ErrorResultException.class)
                     .hasMessageContaining("CHANGELOG.md");
         }
@@ -412,7 +456,7 @@ class PublishExtensionVersionHandlerTest {
                 return null;
             }).when(processor).getFileResources(any(), any());
 
-            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false))
+            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false, null))
                     .isInstanceOf(ErrorResultException.class)
                     .hasMessageContaining("Multiple file name collisions")
                     .hasMessageContaining(maliciousName)
@@ -431,7 +475,7 @@ class PublishExtensionVersionHandlerTest {
 
             when(repositories.findNamespace("unknown")).thenReturn(null);
 
-            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false))
+            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false, null))
                     .isInstanceOf(ErrorResultException.class)
                     .hasMessageContaining("Unknown publisher");
         }
@@ -458,7 +502,7 @@ class PublishExtensionVersionHandlerTest {
             when(validator.validateExtensionVersion("2.0.0")).thenReturn(Optional.empty());
             when(validator.validateExtensionName("demo")).thenReturn(Optional.empty());
 
-            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false))
+            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false, null))
                     .isInstanceOf(ErrorResultException.class)
                     .hasMessageContaining("uses an unsupported icon format");
         }
@@ -488,7 +532,7 @@ class PublishExtensionVersionHandlerTest {
             when(validator.validateExtensionVersion(metadata.getVersion())).thenReturn(Optional.empty());
             when(validator.validateExtensionName("demo")).thenReturn(Optional.empty());
 
-            var ev = handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false);
+            var ev = handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false, null);
             assertThat(ev).isNotNull();
         } finally {
             config.setUnsupportedIconFormats(previousUnsupportedIconFormats);
@@ -516,7 +560,7 @@ class PublishExtensionVersionHandlerTest {
                             "2.0.0",
                             "Demo OK"));
 
-            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false))
+            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false, null))
                     .isInstanceOf(ErrorResultException.class)
                     .hasMessageContaining("Publisher in extension.vsixmanifest");
 
@@ -527,7 +571,7 @@ class PublishExtensionVersionHandlerTest {
                             "2.0.0",
                             "Demo OK"));
 
-            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false))
+            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false, null))
                     .isInstanceOf(ErrorResultException.class)
                     .hasMessageContaining("Extension name in extension.vsixmanifest");
 
@@ -538,7 +582,7 @@ class PublishExtensionVersionHandlerTest {
                             "9.9.9",
                             "Demo OK"));
 
-            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false))
+            assertThatThrownBy(() -> handler.createExtensionVersion(processor, liu, LocalDateTime.now(), false, null))
                     .isInstanceOf(ErrorResultException.class)
                     .hasMessageContaining("Extension version in extension.vsixmanifest");
         }
