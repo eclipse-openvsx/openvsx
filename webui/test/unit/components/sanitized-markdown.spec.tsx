@@ -40,11 +40,11 @@ describe('SanitizedMarkdown', () => {
         expect(screen.getByText('Text')).toBeVisible();
     });
 
-    it('keeps its content inside its own box', () => {
+    it('keeps its content inside its own box and scrolls what is too wide', () => {
         // the text of an HTML block has no paragraph of its own, so this finds the container
         mount('<br>\nText');
 
-        expect(screen.getByText('Text')).toHaveStyle({ contain: 'paint' });
+        expect(screen.getByText('Text')).toHaveStyle({ contain: 'paint', overflowX: 'auto' });
     });
 
     it('keeps the HTML commonly used in a README', () => {

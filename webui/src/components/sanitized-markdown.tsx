@@ -26,6 +26,8 @@ const SANITIZE_CONFIG = {
 const Markdown = styled('div')(({ theme }: { theme: Theme }) => ({
     // Positioned content can't leave the container, not even with a class of the page.
     contain: 'paint',
+    // Containment clips what is too wide, such as long inline code, unless it can be scrolled here.
+    overflowX: 'auto',
     // The container owns the leading gap; the first block shouldn't add its own
     // heading/paragraph margin on top of it.
     '& > :first-of-type': {
