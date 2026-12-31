@@ -17,7 +17,17 @@ import { Theme, styled } from '@mui/material/styles';
 import linkIcon from './link-icon';
 import { useLocation } from 'react-router';
 
+// A README is not part of the page: it gets no controls to submit and no styling of its own.
+const SANITIZE_CONFIG = {
+    FORBID_TAGS: ['form', 'input', 'button', 'textarea', 'select', 'option', 'style'],
+    FORBID_ATTR: ['style']
+};
+
 const Markdown = styled('div')(({ theme }: { theme: Theme }) => ({
+    // Positioned content can't leave the container, not even with a class of the page.
+    contain: 'paint',
+    // Containment clips what is too wide, such as long inline code, unless it can be scrolled here.
+    overflowX: 'auto',
     // The container owns the leading gap; the first block shouldn't add its own
     // heading/paragraph margin on top of it.
     '& > :first-of-type': {
@@ -192,7 +202,7 @@ export const SanitizedMarkdown: FunctionComponent<SanitizedMarkdownProps> = ({ c
     }, []);
 
     const renderedMd = markdownIt.render(content);
-    const sanitized = sanitize === undefined || sanitize ? DOMPurify.sanitize(renderedMd) : renderedMd;
+    const sanitized = sanitize === undefined || sanitize ? DOMPurify.sanitize(renderedMd, SANITIZE_CONFIG) : renderedMd;
 
     return <Markdown dangerouslySetInnerHTML={{ __html: sanitized }} />;
 };
