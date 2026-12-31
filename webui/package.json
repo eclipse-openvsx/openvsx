@@ -1,6 +1,6 @@
 {
     "name": "openvsx-webui",
-    "version": "1.5.1",
+    "version": "1.6.0-dev.0",
     "description": "User interface for Eclipse Open VSX",
     "keywords": [
         "react",
