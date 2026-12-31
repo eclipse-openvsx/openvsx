@@ -34,6 +34,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import org.eclipse.openvsx.entities.ExtensionScan;
@@ -196,6 +197,23 @@ class MaliciousZipCheckServiceTest {
     )
     void check_failsWhenEntriesExtractToTheSameFile(String duplicate) throws Exception {
         TempFile extensionFile = createZipWithEntries("same-file.vsix", "extension/package.json", duplicate);
+
+        var result = service.check(createContext(extensionFile));
+
+        assertEquals(1, result.failures().size());
+        assertEquals("DUPLICATE_NORMALIZED_ENTRIES", result.failures().getFirst().ruleName());
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        {
+            "extension.vsixmanifest,extension/.vsixmanifest",
+            "extension/.vsixmanifest,extension.vsixmanifest",
+            "extension.vsixmanifest,extension\\.VsixManifest"
+        }
+    )
+    void check_failsWhenAnEntryExtractsToTheManifest(String first, String second) throws Exception {
+        TempFile extensionFile = createZipWithEntries("manifest.vsix", first, second);
 
         var result = service.check(createContext(extensionFile));
 

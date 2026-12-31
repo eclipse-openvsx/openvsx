@@ -115,7 +115,9 @@ public class MaliciousZipCheckService implements PublishCheck {
                 .replaceAll("(?<![. ])[. ]++(?=/|$)", "")
                 .replaceAll("/+", "/");
         // Upper case first: some characters, like the long s, only fold to their ASCII letter that way.
-        return Normalizer.normalize(path, Normalizer.Form.NFC).toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
+        path = Normalizer.normalize(path, Normalizer.Form.NFC).toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
+        // VS Code strips the prefix "extension" from this name as well.
+        return path.equals("extension.vsixmanifest") ? "extension/.vsixmanifest" : path;
     }
 
     private PublishCheck.Result checkForUnsafePaths(ZipFile zipFile) {
