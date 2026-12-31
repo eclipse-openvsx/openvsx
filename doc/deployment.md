@@ -64,9 +64,10 @@ A reverse proxy can be used to make an Open VSX instance available over HTTPS. T
 section shows how to configure [NGINX](https://nginx.org/) as that reverse proxy.
 
 Set [`ovsx.server.url`](configuration.md#server-url) to the URL the registry is served at when you
-put a proxy in front of it. The absolute URLs in a response - download links, icons, an extension's
-API URLs - are otherwise derived from the `X-Forwarded-Host`, `X-Forwarded-Proto` and
-`X-Forwarded-Prefix` headers of each request, and those are written by whoever sent the request.
+put a proxy in front of it; leave it unset only for local development and testing. The absolute URLs
+in a response - download links, icons, an extension's API URLs - are otherwise derived from the
+`X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-Prefix` headers of each request, and those
+are written by whoever sent the request.
 They are only read from a peer in
 [`ovsx.server.trusted-proxies`](configuration.md#server-url), which by default is the loopback and
 private ranges; a proxy reaching the server from a public address needs that list extended, or the
@@ -134,6 +135,9 @@ server {
         proxy_set_header X-Forwarded-Host <YOUR_PUBLIC_IP>;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
+        # Empty, so that a prefix sent by the client is dropped. Set it to the path the registry is
+        # served under, e.g. /openvsx, if there is one.
+        proxy_set_header X-Forwarded-Prefix "";
     }
 }
 ```

@@ -128,10 +128,11 @@ data:
       elasticsearch:
         clear-on-start: true
         host: elasticsearch:9200
-      # Set this in any deployment reachable from the open web, or the URLs in a response are derived
-      # from headers the client sends. See doc/configuration.md, Server URL.
-      #  server:
-      #    url: https://openvsx.example
+      # The URL this registry is served at, e.g. https://openvsx.example. Leave it empty only for local
+      # development and testing: the URLs in a response are then derived from headers the client sends.
+      # See doc/configuration.md, Server URL.
+      server:
+        url: ''
       integrity:
         key-pair: create
       storage:

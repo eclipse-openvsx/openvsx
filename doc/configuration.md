@@ -119,6 +119,11 @@ Distinct from `ovsx.webui.url` below: that is where the web UI is served, which 
 in the usual deployment but need not be, and is the upstream registry rather than this one in a
 mirror.
 
+> [!IMPORTANT]
+> Set `ovsx.server.url` on every registry that other people use. Leave it unset only for local
+> development and testing: the URLs are then built from the headers of each request and cached for
+> everyone, so a misconfigured proxy lets a client choose where the download links point.
+
 | Deployment | What to set |
 |---|---|
 | One public hostname, TLS terminated by a reverse proxy | `ovsx.server.url`, e.g. `https://openvsx.example` |
@@ -126,8 +131,8 @@ mirror.
 | No proxy, the server itself is on the internet | `ovsx.server.url`; `ovsx.server.trusted-proxies` may be emptied to ignore the forwarded headers outright |
 | The proxy reaches the server from a public address, e.g. a cloud load balancer | `ovsx.server.url`; or add that address to `ovsx.server.trusted-proxies` |
 | A mirror | `ovsx.server.url` is the mirror's own URL, not `ovsx.upstream.url` or `ovsx.webui.url` |
-| Several hostnames answered by one registry | Leave `ovsx.server.url` unset, and make sure the proxy *overwrites* `X-Forwarded-Host` rather than passing on what the client sent |
-| Local development | Nothing: the server is reached over loopback, which is trusted by default |
+| Several hostnames answered by one registry | `ovsx.server.url`, the main hostname; the URLs in a response name that host whichever one was asked for |
+| Local development and testing | Nothing: the server is reached over loopback, which is trusted by default |
 
 If the URLs in a response name an **internal host or port**, the proxy is not in
 `ovsx.server.trusted-proxies` and its headers are being ignored; the server logs a warning naming
@@ -141,9 +146,9 @@ answer. Either way the wrong URLs are cached, so flush the caches after fixing i
 | Default       |
 | Compatibility | Since 1.2.0
 
-The absolute URL this registry is served at, e.g. `https://openvsx.example`, or `https://example.com/openvsx` when it is served under a path. Setting it takes the base URL out of the request altogether: the `X-Forwarded-*` headers are ignored, whoever sends them and however the proxies in front are configured, every node in a cluster agrees on what it emits, and the response cache holds one entry per extension rather than one per host that was asked for. Set it on any deployment reachable from the open web.
+The absolute URL this registry is served at, e.g. `https://openvsx.example`, or `https://example.com/openvsx` when it is served under a path. Setting it takes the base URL out of the request altogether: the `X-Forwarded-*` headers are ignored, whoever sends them and however the proxies in front are configured, every node in a cluster agrees on what it emits, and the response cache holds one entry per extension rather than one per host that was asked for.
 
-Empty by default, which derives the base URL from each request and is only as trustworthy as `ovsx.server.trusted-proxies` is correct for the deployment.
+Empty by default, which derives the base URL from each request and is meant for local development and testing only.
 
 | Property      | `ovsx.server.trusted-proxies`
 |---------------|-----------------------------
@@ -155,7 +160,7 @@ The peers whose `X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-Prefix`
 
 Needs extending for a proxy that reaches this server from a public address - a cloud load balancer not on the same private network is the usual case - or the registry starts emitting internal-host URLs, and logs a warning naming both properties when it does. `*` reads the headers from every peer.
 
-This decides whose headers are read, not whether their contents can be believed: a proxy that relays the client's `X-Forwarded-Host` instead of overwriting it is trusted here and still forwarding a value the client chose, so prefer `ovsx.server.url`.
+This decides whose headers are read, not whether their contents can be believed: a proxy that relays the client's `X-Forwarded-Host` or `X-Forwarded-Prefix` instead of overwriting it is trusted here and still forwarding a value the client chose, so set `ovsx.server.url`. A prefix that is not a path starting with a single `/` is ignored.
 
 ## Web UI
 
