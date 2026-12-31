@@ -15,11 +15,16 @@ package org.eclipse.openvsx.scanning;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.foreign.Arena;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
+import java.text.Normalizer;
+import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Locale;
+import java.util.regex.Pattern;
 import java.util.zip.ZipFile;
 
 import org.springframework.core.annotation.Order;
@@ -41,6 +46,13 @@ public class MaliciousZipCheckService implements PublishCheck {
     private static final String AMBIGUOUS_DIRECTORY_RULE = "AMBIGUOUS_CENTRAL_DIRECTORY";
     private static final String AMBIGUOUS_DIRECTORY_MESSAGE = "extension file contains an ambiguous zip central directory";
 
+    // An 8.3 alias such as PACKAG~1.JSO opens the file with the long name on Windows.
+    private static final Pattern WINDOWS_SHORT_NAME = Pattern
+            .compile("(?:^|/)[^/.]{1,6}~\\d{1,6}(?:\\.[^/.]{0,3})?(?:/|$)");
+
+    private static final int MAX_SEGMENT_LEN = 255;
+    private static final int CEN_LEN = 46;
+    private static final int UTF8_FLAG = 0x800;
     private static final int EOCD_SIG = 0x06054b50;
     private static final int EOCD_LEN = 22;
     private static final int MAX_COMMENT_LEN = 0xFFFF;
@@ -68,12 +80,21 @@ public class MaliciousZipCheckService implements PublishCheck {
     public PublishCheck.Result check(Context context) {
         var path = context.extensionFile().getPath();
         try (var zipFile = new ZipFile(path.toFile())) {
+            // First, as it bounds the time the other checks need to normalize a name.
+            if (zipFile.stream().anyMatch(entry -> hasOverlongSegment(entry.getName()))) {
+                return PublishCheck.Result.fail(UNSAFE_PATH_RULE, UNSAFE_PATH_MESSAGE);
+            }
             return checkForExtraFields(zipFile).and(checkForDuplicateEntries(zipFile))
                     .and(checkForUnsafePaths(zipFile))
                     .and(checkCentralDirectory(path, zipFile.size()));
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to read extension zip file", e);
         }
+    }
+
+    // No common file system can store a longer name.
+    private static boolean hasOverlongSegment(String name) {
+        return Arrays.stream(name.split("[/\\\\]")).anyMatch(segment -> segment.length() > MAX_SEGMENT_LEN);
     }
 
     private PublishCheck.Result checkForExtraFields(ZipFile zipFile) {
@@ -91,27 +112,50 @@ public class MaliciousZipCheckService implements PublishCheck {
         var entries = zipFile.entries();
         while (entries.hasMoreElements()) {
             var name = entries.nextElement().getName();
-            // We normalize the filename to account for potential parsing differentials.
-            // yauzl which is used by VS Code to extract vsix archives, silently normalizes
-            // backslash characters to forward slashes, so we reject any extension that contains
-            // duplicate filenames after normalization to avoid any potential issue.
-            var normalizedName = Path.of(name).normalize().toString().replaceAll("\\\\+", "/").replaceAll("/+", "/");
-            if (!seen.add(normalizedName)) {
+            if (!seen.add(extractedPath(name))) {
                 return PublishCheck.Result.fail(DUPLICATE_ENTRIES_RULE, DUPLICATE_ENTRIES_MESSAGE);
             }
         }
         return PublishCheck.Result.pass();
     }
 
+    /**
+     * Returns a key that is equal for all names an editor may extract to the same file: yauzl turns backslashes
+     * into slashes, Windows ignores trailing dots and spaces, and Windows and macOS ignore case.
+     */
+    private static String extractedPath(String name) {
+        var path = Path.of(name.replace('\\', '/')).normalize().toString()
+                // The lookbehind keeps this linear for a long run of dots.
+                .replaceAll("(?<![. ])[. ]++(?=/|$)", "")
+                .replaceAll("/+", "/");
+        // Every step is needed: decomposed letters change case like plain ones, the capital sharp s only folds when
+        // lowered first, and the long s only when raised first.
+        path = Normalizer.normalize(path, Normalizer.Form.NFD)
+                .toLowerCase(Locale.ROOT)
+                .toUpperCase(Locale.ROOT)
+                .toLowerCase(Locale.ROOT);
+        path = Normalizer.normalize(path, Normalizer.Form.NFC);
+        // VS Code strips the prefix "extension" from this name as well.
+        return path.equals("extension.vsixmanifest") ? "extension/.vsixmanifest" : path;
+    }
+
     private PublishCheck.Result checkForUnsafePaths(ZipFile zipFile) {
         var entries = zipFile.entries();
         while (entries.hasMoreElements()) {
             var name = entries.nextElement().getName();
-            if (!ArchiveUtil.isSafePath(name)) {
+            if (!ArchiveUtil.isSafePath(name) || isOutsideExtensionFolder(name)
+                    || WINDOWS_SHORT_NAME.matcher(extractedPath(name)).find()) {
                 return PublishCheck.Result.fail(UNSAFE_PATH_RULE, UNSAFE_PATH_MESSAGE);
             }
         }
         return PublishCheck.Result.pass();
+    }
+
+    // VS Code strips the prefix "extension" without requiring a slash, so extensionfoo.js is extracted as foo.js.
+    private static boolean isOutsideExtensionFolder(String name) {
+        return name.startsWith("extension")
+                && !name.replace('\\', '/').startsWith("extension/")
+                && !name.equals("extension.vsixmanifest");
     }
 
     /**
@@ -162,8 +206,34 @@ public class MaliciousZipCheckService implements PublishCheck {
                 cdEnd = zip64Pos;
             }
             // The directory must end at its end record and hold exactly the stored number of entries.
-            return cdOffset + cdSize == cdEnd && entries == expectedEntries ? PublishCheck.Result.pass() : fail;
+            if (cdOffset + cdSize != cdEnd || entries != expectedEntries) {
+                return fail;
+            }
+            // Mapped, as entry comments can make the directory nearly as large as the file.
+            try (var arena = Arena.ofConfined()) {
+                var directory = channel.map(FileChannel.MapMode.READ_ONLY, cdOffset, cdSize, arena).asByteBuffer();
+                return hasAmbiguousName(directory.order(ByteOrder.LITTLE_ENDIAN)) ? fail : PublishCheck.Result.pass();
+            }
         }
+    }
+
+    // Without the UTF-8 flag yauzl decodes a name as CP437 and ZipFile as UTF-8, which agree on printable ASCII only.
+    private static boolean hasAmbiguousName(ByteBuffer directory) {
+        var pos = 0;
+        while (pos < directory.limit()) {
+            var nameStart = pos + CEN_LEN;
+            var nameEnd = nameStart + Short.toUnsignedInt(directory.getShort(pos + 28));
+            if ((directory.getShort(pos + 8) & UTF8_FLAG) == 0) {
+                for (var i = nameStart; i < nameEnd; i++) {
+                    if (directory.get(i) < ' ' || directory.get(i) == 0x7F) {
+                        return true;
+                    }
+                }
+            }
+            pos = nameEnd + Short.toUnsignedInt(directory.getShort(pos + 30))
+                    + Short.toUnsignedInt(directory.getShort(pos + 32));
+        }
+        return false;
     }
 
     // A classic field holding its overflow marker defers to the ZIP64 value.

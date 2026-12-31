@@ -106,9 +106,12 @@ class ArchiveUtilTest {
         assertThat(ArchiveUtil.isSafePath("abc/../test.txt")).isEqualTo(false);
         assertThat(ArchiveUtil.isSafePath("abc/def/./../test.txt")).isEqualTo(false);
         assertThat(ArchiveUtil.isSafePath("..\\test.xt")).isEqualTo(false);
+        assertThat(ArchiveUtil.isSafePath("abc\\..\\..\\test.txt")).isEqualTo(false);
+        assertThat(ArchiveUtil.isSafePath("abc/test.txt::$DATA")).isEqualTo(false);
 
         // allowed path patterns
         assertThat(ArchiveUtil.isSafePath(".test.txt")).isEqualTo(true);
         assertThat(ArchiveUtil.isSafePath("..test.txt")).isEqualTo(true);
+        assertThat(ArchiveUtil.isSafePath("abc\\test.txt")).isEqualTo(true);
     }
 }

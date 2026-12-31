@@ -19,6 +19,8 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.stream.IntStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -31,6 +33,9 @@ import org.apache.commons.compress.archivers.zip.ZipExtraField;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.eclipse.openvsx.entities.ExtensionScan;
 import org.eclipse.openvsx.entities.UserData;
@@ -176,7 +181,144 @@ class MaliciousZipCheckServiceTest {
         assertEquals("DUPLICATE_NORMALIZED_ENTRIES", result.failures().getFirst().ruleName());
     }
 
+    // The separators have to be unified before the dot segments are resolved: yauzl does both.
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+            "extension\\.\\package.json",
+            "extension/.\\package.json",
+            "extension/Package.json",
+            "Extension/package.json",
+            "extension/package.j\u017Fon",
+            "extension/package.json.",
+            "extension/package.json ",
+            "extension/. /package.json"
+        }
+    )
+    void check_failsWhenEntriesExtractToTheSameFile(String duplicate) throws Exception {
+        TempFile extensionFile = createZipWithEntries("same-file.vsix", "extension/package.json", duplicate);
+
+        var result = service.check(createContext(extensionFile));
+
+        assertEquals(1, result.failures().size());
+        assertEquals("DUPLICATE_NORMALIZED_ENTRIES", result.failures().getFirst().ruleName());
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        {
+            "extension.vsixmanifest,extension/.vsixmanifest",
+            "extension/.vsixmanifest,extension.vsixmanifest",
+            "extension.vsixmanifest,extension\\.VsixManifest"
+        }
+    )
+    void check_failsWhenAnEntryExtractsToTheManifest(String first, String second) throws Exception {
+        TempFile extensionFile = createZipWithEntries("manifest.vsix", first, second);
+
+        var result = service.check(createContext(extensionFile));
+
+        assertEquals(1, result.failures().size());
+        assertEquals("DUPLICATE_NORMALIZED_ENTRIES", result.failures().getFirst().ruleName());
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        {
+            "caf\u00E9,cafe\u0301",
+            "stra\u00DFe,stra\u1E9Ee",
+            "\u0390,\u03AA\u0301",
+            "\u1FB7,\u0391\u0342\u0345"
+        }
+    )
+    void check_failsWhenEntriesDifferInUnicodeCaseOrForm(String first, String second) throws Exception {
+        TempFile extensionFile = createZipWithEntries(
+                "unicode.vsix",
+                "extension/" + first + ".js",
+                "extension/" + second + ".js");
+
+        var result = service.check(createContext(extensionFile));
+
+        assertEquals(1, result.failures().size());
+        assertEquals("DUPLICATE_NORMALIZED_ENTRIES", result.failures().getFirst().ruleName());
+    }
+
+    // yauzl decodes a name without the UTF-8 flag as CP437: these become caf\u251C\u2310.js and \u263A.js.
+    @ParameterizedTest
+    @ValueSource(strings = { "extension/caf\u00E9.js", "extension/\u0001.js" })
+    void check_failsWhenANameNeedsTheMissingUtf8Flag(String name) throws Exception {
+        assertEquals(
+                "AMBIGUOUS_CENTRAL_DIRECTORY",
+                service.check(createContext(createZipWithUtf8Flag(false, name))).failures().getFirst().ruleName());
+        assertTrue(service.check(createContext(createZipWithUtf8Flag(true, name))).passed());
+    }
+
+    @Test
+    void check_passesForAsciiNamesWithoutTheUtf8Flag() throws Exception {
+        var extensionFile = createZipWithUtf8Flag(false, "extension/package.json", "extension/a b~{}.js");
+
+        assertTrue(service.check(createContext(extensionFile)).passed());
+    }
+
     // --- Unsafe paths checks ---
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+            "extensionpackage.json",
+            "extension.js",
+            "extension/package.json::$DATA",
+            "extension/PACKAG~1.JSO",
+            "extension/DIST~1/main.js",
+            "extension\\..\\..\\pwned.txt"
+        }
+    )
+    void check_failsWhenEditorsWouldRedirectTheEntry(String name) throws Exception {
+        TempFile extensionFile = createZipWithEntries("redirected.vsix", "extension/package.json", name);
+
+        var result = service.check(createContext(extensionFile));
+
+        assertEquals(1, result.failures().size());
+        assertEquals("UNSAFE_PATH_DETECTED", result.failures().getFirst().ruleName());
+    }
+
+    // 16,000 marks of each kind take quadratic time to normalize when they are in the wrong order.
+    @ParameterizedTest
+    @CsvSource({ ".,.", "\u0315,\u0300" })
+    void check_refusesOverlongNamesQuickly(String first, String second) throws Exception {
+        var longName = first.repeat(16_000) + second.repeat(16_000);
+        var names = IntStream.range(0, 50).mapToObj(i -> longName + i).toArray(String[]::new);
+        TempFile extensionFile = createZipWithEntries("long.vsix", names);
+
+        var result = assertTimeout(Duration.ofSeconds(5), () -> service.check(createContext(extensionFile)));
+
+        assertEquals("UNSAFE_PATH_DETECTED", result.failures().getFirst().ruleName());
+    }
+
+    @Test
+    void check_limitsTheLengthOfAPathSegment() throws Exception {
+        var segment = "a".repeat(255);
+        var longest = createZipWithEntries("longest.vsix", "extension/" + segment + "/" + segment);
+        var tooLong = createZipWithEntries("too-long.vsix", "extension\\" + segment + "a\\b.js");
+
+        assertTrue(service.check(createContext(longest)).passed());
+        assertEquals("UNSAFE_PATH_DETECTED", service.check(createContext(tooLong)).failures().getFirst().ruleName());
+    }
+
+    @Test
+    void check_passesForUsualPackageLayout() throws Exception {
+        TempFile extensionFile = createZipWithEntries(
+                "layout.vsix",
+                "extension.vsixmanifest",
+                "[Content_Types].xml",
+                "extension/",
+                "extension/package.json",
+                "extension/dist/package.json",
+                "extension/.vscodeignore",
+                "extension/lib~1.2.3/main.js",
+                "extension/extension.js");
+
+        assertTrue(service.check(createContext(extensionFile)).passed());
+    }
 
     @Test
     void check_failsWhenAbsolutePathIsFound() throws Exception {
@@ -386,6 +528,19 @@ class MaliciousZipCheckServiceTest {
             }
         }
         return new TempFile(zipPath);
+    }
+
+    private TempFile createZipWithUtf8Flag(boolean flag, String... names) throws Exception {
+        var path = tempDir.resolve("flag-" + flag + ".vsix");
+        try (var zip = new ZipArchiveOutputStream(path.toFile())) {
+            zip.setEncoding("UTF-8");
+            zip.setUseLanguageEncodingFlag(flag);
+            for (var name : names) {
+                zip.putArchiveEntry(new ZipArchiveEntry(name));
+                zip.closeArchiveEntry();
+            }
+        }
+        return new TempFile(path);
     }
 
     private PublishCheck.Context createContext(TempFile extensionFile) {
