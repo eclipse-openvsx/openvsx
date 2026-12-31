@@ -7,6 +7,7 @@ This change log covers only the frontend library (webui) of Open VSX.
 ### Fixed
 
 - The Data Consistency admin page shows a failed "Fix all" on the check's card even when the card is collapsed, instead of hiding the error until it is expanded, and drops a failed "Fix all" or "Fix" once the check has no findings left (#2521, #2524)
+- A README, changelog or banner no longer renders form controls or its own `style`, and its content stays inside its own area; use attributes such as `align` and `width` for layout
 
 ### Dependencies
 
