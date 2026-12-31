@@ -169,7 +169,7 @@ ovsx:
   integrity:
     key-pair: create # create, renew, delete, 'undefined'
   registry:
-    version: 'v1.4.0-dev'
+    version: 'v1.6.0-dev'
   # The URL this registry is served at, e.g. https://openvsx.example. Leave it empty only for local
   # development and testing: the URLs in a response are then derived from headers the client sends.
   # See doc/configuration.md, Server URL.
