@@ -50,8 +50,10 @@ public class TrustedForwardedHeaderFilter extends OncePerRequestFilter {
 
     private static final List<String> FORWARDED_HEADERS = List.of(HOST, PROTO, PREFIX);
 
-    // Appended right after the host, so anything but a path would change the host.
-    private static final Pattern PATH_PREFIX = Pattern.compile("/(?!/)[^\\\\?#\\s\\p{Cntrl}]*");
+    // Appended right after the host, so anything but a path would change the host. Only the characters RFC 3986 allows
+    // in a path, as the base URL is parsed as a URI.
+    private static final Pattern PATH_PREFIX = Pattern
+            .compile("/(?!/)(?:[\\w.~!$&'()*+,;=:@/-]|%[0-9A-Fa-f]{2})*+");
 
     private static final Logger logger = LoggerFactory.getLogger(TrustedForwardedHeaderFilter.class);
 

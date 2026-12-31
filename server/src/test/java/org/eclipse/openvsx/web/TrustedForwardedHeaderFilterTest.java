@@ -94,15 +94,16 @@ class TrustedForwardedHeaderFilterTest {
         });
     }
 
-    @Test
-    void honoursThePrefixForwardedByATrustedProxy() {
+    @ParameterizedTest
+    @ValueSource(strings = { "/openvsx", "/team_1/open-vsx", "/a%20b" })
+    void honoursThePrefixForwardedByATrustedProxy(String prefix) {
         withDefaults(config -> {
             var request = request(TRUSTED_PROXY, "server", 8080, "http");
             request.addHeader(TrustedForwardedHeaderFilter.HOST, "example.com");
             request.addHeader(TrustedForwardedHeaderFilter.PROTO, "https");
-            request.addHeader(TrustedForwardedHeaderFilter.PREFIX, "/openvsx");
+            request.addHeader(TrustedForwardedHeaderFilter.PREFIX, prefix);
 
-            assertThat(baseUrl(request, config)).isEqualTo("https://example.com/openvsx");
+            assertThat(baseUrl(request, config)).isEqualTo("https://example.com" + prefix);
         });
     }
 
@@ -175,7 +176,8 @@ class TrustedForwardedHeaderFilterTest {
     }
 
     /**
-     * The prefix is appended right after the host, so anything but a path would change the host.
+     * The prefix is appended right after the host, so anything but a path would change the host, and a path that is
+     * not valid in a URI makes the base URL unparseable.
      */
     @ParameterizedTest
     @ValueSource(
@@ -187,7 +189,12 @@ class TrustedForwardedHeaderFilterTest {
             "/bad?query=1",
             "/bad#fragment",
             "/bad\\path",
-            "/bad path"
+            "/bad path",
+            "/bad[",
+            "/bad{",
+            "/bad%",
+            "/bad%2",
+            "/bad%zz"
         }
     )
     void ignoresAForwardedPrefixThatIsNotAPath(String prefix) {
