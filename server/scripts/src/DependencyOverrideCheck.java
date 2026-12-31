@@ -243,7 +243,7 @@ String directChildText(Element parent, String tagName) {
 String runToolbox(String... args) throws Exception {
     var command = new ArrayList<String>();
     command.add("jbang");
-    command.add("eu.maveniverse.maven.plugins:toolbox:0.17.2:cli");
+    command.add("eu.maveniverse.maven.plugins:toolbox:0.17.2:cli@fatjar");
     for (String arg : args) {
         command.add(arg);
     }
