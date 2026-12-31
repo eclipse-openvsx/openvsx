@@ -2,7 +2,7 @@
 
 This change log covers only the frontend library (webui) of Open VSX.
 
-## [next] (unreleased)
+## [1.5.1] - 2026-12-31
 
 ### Fixed
 
