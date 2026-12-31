@@ -33,10 +33,9 @@ At a minimum a mirror sets:
   five fields (minute, hour, day, month, weekday), not Spring's six-field form with leading seconds.
 - `ovsx.upstream.url` — an **absolute** URL of the same registry. It is what API requests this
   instance cannot answer itself are forwarded to.
-- `ovsx.server.url` — recommended rather than required: without it the absolute URLs in a response
-  are derived from the incoming request, which is correct behind a proxy that sets the forwarded
-  headers and wrong when it does not. Set it to this mirror's own public URL, never the upstream's.
-  See [Server URL](configuration.md#server-url).
+- `ovsx.server.url` — this mirror's own public URL, never the upstream's. The mirror starts without it,
+  but leave it unset only for local development and testing: the absolute URLs in a response are then
+  derived from the headers of the incoming request. See [Server URL](configuration.md#server-url).
 - `ovsx.storage.primary-service` — where the copied files are kept. **Not local storage**; see below.
 
 `ovsx.data.mirror.requests-per-second` bounds the load the job puts on the upstream registry, and the

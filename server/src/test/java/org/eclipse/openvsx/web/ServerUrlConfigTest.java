@@ -14,9 +14,13 @@ package org.eclipse.openvsx.web;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.core.Ordered;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -24,6 +28,10 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+// Spring Boot's logging system silences every logger while another test's context is starting, which
+// would hide the warning asserted below.
+@Isolated
+@ExtendWith(OutputCaptureExtension.class)
 class ServerUrlConfigTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
@@ -38,6 +46,17 @@ class ServerUrlConfigTest {
             assertThat(context).hasNotFailed();
             assertThat(config(context).hasServerUrl()).isFalse();
         });
+    }
+
+    @Test
+    void warnsWhenNoServerUrlIsSet(CapturedOutput output) {
+        runner.run(context -> assertThat(output).contains("ovsx.server.url is not set"));
+    }
+
+    @Test
+    void staysQuietWhenAServerUrlIsSet(CapturedOutput output) {
+        runner.withPropertyValues("ovsx.server.url=https://openvsx.example")
+                .run(context -> assertThat(output).doesNotContain("ovsx.server.url is not set"));
     }
 
     @Test
