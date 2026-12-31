@@ -15,6 +15,7 @@ package org.eclipse.openvsx.scanning;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.foreign.Arena;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
@@ -197,9 +198,11 @@ public class MaliciousZipCheckService implements PublishCheck {
             if (cdOffset + cdSize != cdEnd || entries != expectedEntries) {
                 return fail;
             }
-            return hasAmbiguousName(read(channel, cdOffset, Math.toIntExact(cdSize)))
-                    ? fail
-                    : PublishCheck.Result.pass();
+            // Mapped, as entry comments can make the directory nearly as large as the file.
+            try (var arena = Arena.ofConfined()) {
+                var directory = channel.map(FileChannel.MapMode.READ_ONLY, cdOffset, cdSize, arena).asByteBuffer();
+                return hasAmbiguousName(directory.order(ByteOrder.LITTLE_ENDIAN)) ? fail : PublishCheck.Result.pass();
+            }
         }
     }
 
