@@ -1,6 +1,6 @@
 {
     "name": "ovsx",
-    "version": "1.5.1",
+    "version": "1.6.0-dev.0",
     "description": "Command line interface for Eclipse Open VSX",
     "keywords": [
         "cli",
