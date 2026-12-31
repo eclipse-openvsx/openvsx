@@ -221,12 +221,20 @@ class MaliciousZipCheckServiceTest {
         assertEquals("DUPLICATE_NORMALIZED_ENTRIES", result.failures().getFirst().ruleName());
     }
 
-    @Test
-    void check_failsWhenEntriesDifferInUnicodeNormalization() throws Exception {
+    @ParameterizedTest
+    @CsvSource(
+        {
+            "caf\u00E9,cafe\u0301",
+            "stra\u00DFe,stra\u1E9Ee",
+            "\u0390,\u03AA\u0301",
+            "\u1FB7,\u0391\u0342\u0345"
+        }
+    )
+    void check_failsWhenEntriesDifferInUnicodeCaseOrForm(String first, String second) throws Exception {
         TempFile extensionFile = createZipWithEntries(
                 "unicode.vsix",
-                "extension/caf\u00E9.js",
-                "extension/cafe\u0301.js");
+                "extension/" + first + ".js",
+                "extension/" + second + ".js");
 
         var result = service.check(createContext(extensionFile));
 

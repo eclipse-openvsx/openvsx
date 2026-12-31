@@ -114,8 +114,13 @@ public class MaliciousZipCheckService implements PublishCheck {
                 // The lookbehind keeps this linear for a long run of dots.
                 .replaceAll("(?<![. ])[. ]++(?=/|$)", "")
                 .replaceAll("/+", "/");
-        // Upper case first: some characters, like the long s, only fold to their ASCII letter that way.
-        path = Normalizer.normalize(path, Normalizer.Form.NFC).toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
+        // Every step is needed: decomposed letters change case like plain ones, the capital sharp s only folds when
+        // lowered first, and the long s only when raised first.
+        path = Normalizer.normalize(path, Normalizer.Form.NFD)
+                .toLowerCase(Locale.ROOT)
+                .toUpperCase(Locale.ROOT)
+                .toLowerCase(Locale.ROOT);
+        path = Normalizer.normalize(path, Normalizer.Form.NFC);
         // VS Code strips the prefix "extension" from this name as well.
         return path.equals("extension.vsixmanifest") ? "extension/.vsixmanifest" : path;
     }
