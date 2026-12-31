@@ -242,6 +242,23 @@ class MaliciousZipCheckServiceTest {
         assertEquals("DUPLICATE_NORMALIZED_ENTRIES", result.failures().getFirst().ruleName());
     }
 
+    // yauzl decodes a name without the UTF-8 flag as CP437: these become caf\u251C\u2310.js and \u263A.js.
+    @ParameterizedTest
+    @ValueSource(strings = { "extension/caf\u00E9.js", "extension/\u0001.js" })
+    void check_failsWhenANameNeedsTheMissingUtf8Flag(String name) throws Exception {
+        assertEquals(
+                "AMBIGUOUS_CENTRAL_DIRECTORY",
+                service.check(createContext(createZipWithUtf8Flag(false, name))).failures().getFirst().ruleName());
+        assertTrue(service.check(createContext(createZipWithUtf8Flag(true, name))).passed());
+    }
+
+    @Test
+    void check_passesForAsciiNamesWithoutTheUtf8Flag() throws Exception {
+        var extensionFile = createZipWithUtf8Flag(false, "extension/package.json", "extension/a b~{}.js");
+
+        assertTrue(service.check(createContext(extensionFile)).passed());
+    }
+
     // --- Unsafe paths checks ---
 
     @ParameterizedTest
@@ -496,6 +513,19 @@ class MaliciousZipCheckServiceTest {
             }
         }
         return new TempFile(zipPath);
+    }
+
+    private TempFile createZipWithUtf8Flag(boolean flag, String... names) throws Exception {
+        var path = tempDir.resolve("flag-" + flag + ".vsix");
+        try (var zip = new ZipArchiveOutputStream(path.toFile())) {
+            zip.setEncoding("UTF-8");
+            zip.setUseLanguageEncodingFlag(flag);
+            for (var name : names) {
+                zip.putArchiveEntry(new ZipArchiveEntry(name));
+                zip.closeArchiveEntry();
+            }
+        }
+        return new TempFile(path);
     }
 
     private PublishCheck.Context createContext(TempFile extensionFile) {

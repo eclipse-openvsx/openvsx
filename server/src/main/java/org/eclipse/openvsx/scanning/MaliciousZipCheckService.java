@@ -48,6 +48,8 @@ public class MaliciousZipCheckService implements PublishCheck {
     private static final Pattern WINDOWS_SHORT_NAME = Pattern
             .compile("(?:^|/)[^/.]{1,6}~\\d{1,6}(?:\\.[^/.]{0,3})?(?:/|$)");
 
+    private static final int CEN_LEN = 46;
+    private static final int UTF8_FLAG = 0x800;
     private static final int EOCD_SIG = 0x06054b50;
     private static final int EOCD_LEN = 22;
     private static final int MAX_COMMENT_LEN = 0xFFFF;
@@ -192,8 +194,32 @@ public class MaliciousZipCheckService implements PublishCheck {
                 cdEnd = zip64Pos;
             }
             // The directory must end at its end record and hold exactly the stored number of entries.
-            return cdOffset + cdSize == cdEnd && entries == expectedEntries ? PublishCheck.Result.pass() : fail;
+            if (cdOffset + cdSize != cdEnd || entries != expectedEntries) {
+                return fail;
+            }
+            return hasAmbiguousName(read(channel, cdOffset, Math.toIntExact(cdSize)))
+                    ? fail
+                    : PublishCheck.Result.pass();
         }
+    }
+
+    // Without the UTF-8 flag yauzl decodes a name as CP437 and ZipFile as UTF-8, which agree on printable ASCII only.
+    private static boolean hasAmbiguousName(ByteBuffer directory) {
+        var pos = 0;
+        while (pos < directory.limit()) {
+            var nameStart = pos + CEN_LEN;
+            var nameEnd = nameStart + Short.toUnsignedInt(directory.getShort(pos + 28));
+            if ((directory.getShort(pos + 8) & UTF8_FLAG) == 0) {
+                for (var i = nameStart; i < nameEnd; i++) {
+                    if (directory.get(i) < ' ' || directory.get(i) == 0x7F) {
+                        return true;
+                    }
+                }
+            }
+            pos = nameEnd + Short.toUnsignedInt(directory.getShort(pos + 30))
+                    + Short.toUnsignedInt(directory.getShort(pos + 32));
+        }
+        return false;
     }
 
     // A classic field holding its overflow marker defers to the ZIP64 value.
