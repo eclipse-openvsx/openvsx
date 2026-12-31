@@ -115,6 +115,7 @@ export const PACKAGING_OPTIONS: ReadonlyArray<readonly [string, keyof PublishOpt
     ['--follow-symlinks', 'followSymlinks'],
     ['--packageVersion', 'packageVersion'],
     ['--allow-missing-repository', 'allowMissingRepository'],
+    ['--allow-star-activation', 'allowStarActivation'],
     ['--pre-release', 'preRelease']
 ];
 
@@ -348,6 +349,7 @@ async function packageExtension(options: InternalPublishOptions, registry: Regis
         dependencies: options.dependencies,
         preRelease: options.preRelease,
         allowMissingRepository: options.allowMissingRepository,
+        allowStarActivation: options.allowStarActivation,
         version: options.packageVersion
     };
     await createVSIX(packageOptions);

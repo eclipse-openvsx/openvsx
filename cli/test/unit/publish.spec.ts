@@ -205,6 +205,7 @@ describe('publish', () => {
             registryUrl: registry.url,
             yarn: true,
             followSymlinks: true,
+            allowStarActivation: true,
             dependencies: false
         });
 
@@ -214,6 +215,7 @@ describe('publish', () => {
             cwd: '.',
             useYarn: true,
             followSymlinks: true,
+            allowStarActivation: true,
             dependencies: false
         });
     });
@@ -241,6 +243,7 @@ describe('publish', () => {
             followSymlinks: true,
             packageVersion: '2.0.0',
             allowMissingRepository: true,
+            allowStarActivation: true,
             preRelease: true
         };
 
@@ -268,6 +271,7 @@ describe('publish', () => {
                 '--follow-symlinks',
                 '--packageVersion',
                 '--allow-missing-repository',
+                '--allow-star-activation',
                 '--pre-release'
             ));
         });
@@ -306,6 +310,7 @@ describe('publish', () => {
                 yarn: false,
                 followSymlinks: false,
                 allowMissingRepository: false,
+                allowStarActivation: false,
                 preRelease: false
             });
 

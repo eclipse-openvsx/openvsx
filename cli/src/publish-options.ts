@@ -43,6 +43,11 @@ export interface PublishCommonOptions extends RegistryOptions, TrustedPublishing
      */
     allowMissingRepository?: boolean;
     /**
+     * Package the extension even though it activates on `*`, instead of asking for confirmation.
+     * Only valid with `packagePath`.
+     */
+    allowStarActivation?: boolean;
+    /**
      * Whether to fail silently if version already exists on the marketplace
      */
     skipDuplicate?: boolean;
