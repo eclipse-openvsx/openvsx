@@ -4,6 +4,10 @@ This change log covers only the command line interface (CLI) of Open VSX.
 
 ## [next] (unreleased)
 
+### Added
+
+- `publish` accepts `--allow-star-activation`, passed on to `vsce` to package an extension that activates on `*` without asking for confirmation (#2423)
+
 ### Fixed
 
 - `get -o out/` on Windows saves into a new `out` directory, as `-o out\` does, instead of writing a file named `out` (#2518)

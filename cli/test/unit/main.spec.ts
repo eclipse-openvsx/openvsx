@@ -129,12 +129,13 @@ describe('main', () => {
     });
 
     it('passes variadic, negatable and camel-cased publish options', () => {
-        run('publish', '-t', 'linux-x64', 'win32-x64', '--pre-release', '--no-dependencies', '--skip-duplicate', '-p', 'secret');
+        run('publish', '-t', 'linux-x64', 'win32-x64', '--pre-release', '--allow-star-activation', '--no-dependencies', '--skip-duplicate', '-p', 'secret');
         expect(publish).toHaveBeenCalledWith(expect.objectContaining({
             extensionFile: undefined,
             pat: 'secret',
             targets: ['linux-x64', 'win32-x64'],
             preRelease: true,
+            allowStarActivation: true,
             dependencies: false,
             skipDuplicate: true
         }));
