@@ -27,10 +27,12 @@ git rev-parse --verify --quiet "${PREVIOUS_TAG}^{commit}" > /dev/null || { echo 
 # are skipped. A single section prints as its subsections; several keep their version headings.
 sections() {
   local file=$1 held
-  held=$(git show "${PREVIOUS_TAG}:${file}" 2> /dev/null | grep -m1 -o '^#* \[v[^]]*\]' | grep -o '\[v[^]]*\]' || true)
-  awk -v previous="[${PREVIOUS_TAG}]" -v held="${held}" '
+  held=$(git show "${PREVIOUS_TAG}:${file}" 2> /dev/null | grep -m1 -oE '^#+ \[v?[0-9][^]]*\]' | grep -oE '[0-9][^]]*' || true)
+  # Headings carry the version without the "v" of the tag since 1.2.1.
+  awk -v previous="${PREVIOUS_TAG#v}" -v held="${held}" '
     /^##+ \[/ {
       version = $2
+      gsub(/^\[v?|\]$/, "", version)
       if (version == previous || version == held) { exit }
       sub(/^#+ /, "")
       n++; heading[n] = $0; next

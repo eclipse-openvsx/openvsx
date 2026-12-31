@@ -259,5 +259,6 @@ String runToolbox(String... args) throws Exception {
         throw new IllegalStateException(
                 "`" + String.join(" ", command) + "` exited with code " + exitCode + ":\n" + stdout);
     }
-    return stdout;
+    // Maven's resolver logs to stdout as well.
+    return stdout.replaceAll("(?m)^INFO .*\\R", "");
 }

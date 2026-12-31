@@ -16,7 +16,7 @@ cd "${SERVER_ROOT}"
 
 ./gradlew listDependencies --quiet
 
-updates=$(jbang toolbox@maveniverse versions --force-updates build/dependencies/list.txt --artifactVersionSelectorSpec="minor()" | grep -v "up to date" || true)
+updates=$(jbang toolbox@maveniverse versions --force-updates build/dependencies/list.txt --artifactVersionSelectorSpec="minor()" | grep -vE "^INFO |up to date" || true)
 
 if [ -z "${updates}" ]; then
     echo "All dependencies are up to date."
