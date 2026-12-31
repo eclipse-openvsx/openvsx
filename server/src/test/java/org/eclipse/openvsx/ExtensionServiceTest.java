@@ -291,6 +291,36 @@ class ExtensionServiceTest {
     }
 
     @Test
+    void shouldNotReactivateAVersionWithoutScanThatWasNeverPublic() {
+        var user = mockUser();
+        var extVersion = mockInactiveVersionWithoutScan(user);
+
+        svc.reactivateExtensions(user);
+
+        assertThat(extVersion.isActive()).isFalse();
+    }
+
+    @Test
+    void shouldReactivateAVersionWithoutScanThatWasPublicBefore() {
+        var user = mockUser();
+        var extVersion = mockInactiveVersionWithoutScan(user);
+        Mockito.when(repositories.wasReportedAsAvailable(extVersion)).thenReturn(true);
+
+        svc.reactivateExtensions(user);
+
+        assertThat(extVersion.isActive()).isTrue();
+    }
+
+    private ExtensionVersion mockInactiveVersionWithoutScan(UserData user) {
+        var extension = mockExtension();
+        var extVersion = plainExtensionVersion(extension, "1.1.0");
+        extVersion.setActive(false);
+        extension.getVersions().add(extVersion);
+        Mockito.when(repositories.findVersionsByUser(user, false)).thenReturn(Streamable.of(extVersion));
+        return extVersion;
+    }
+
+    @Test
     void shouldNotReactivateRemovedVersions() {
         var user = mockUser();
         var ext = mockExtension();

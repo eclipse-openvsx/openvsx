@@ -295,9 +295,9 @@ public class ExtensionService {
         }
 
         var scan = repositories.findLatestExtensionScan(extVersion);
-        // if no scan could be found, scanning is disabled, so allow reactivation
+        // Without a scan nothing vouches for the version, so only one that was public before may come back.
         if (scan == null) {
-            return true;
+            return repositories.wasReportedAsAvailable(extVersion);
         }
 
         // check if the scan has passed

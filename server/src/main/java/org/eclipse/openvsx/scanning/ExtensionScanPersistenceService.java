@@ -104,6 +104,16 @@ public class ExtensionScanPersistenceService {
             @Nullable String displayName,
             @NonNull UserData user
     ) {
+        // Scans are matched to versions by name, so store the spelling of the registry, not of the upload.
+        var namespace = repositories.findNamespace(namespaceName);
+        if (namespace != null) {
+            namespaceName = namespace.getName();
+            var extension = repositories.findExtension(extensionName, namespace);
+            if (extension != null) {
+                extensionName = extension.getName();
+            }
+        }
+
         var isUniversal = targetPlatform == null || "universal".equals(targetPlatform);
         if (displayName == null || displayName.isBlank()) {
             displayName = extensionName;

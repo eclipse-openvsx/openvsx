@@ -22,9 +22,11 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.json.JsonMapper;
 
+import org.eclipse.openvsx.entities.Extension;
 import org.eclipse.openvsx.entities.ExtensionScan;
 import org.eclipse.openvsx.entities.ExtensionThreat;
 import org.eclipse.openvsx.entities.FileDecision;
+import org.eclipse.openvsx.entities.Namespace;
 import org.eclipse.openvsx.entities.ScanCheckResult;
 import org.eclipse.openvsx.entities.ScanStatus;
 import org.eclipse.openvsx.entities.ScannerJob;
@@ -276,5 +278,36 @@ class ExtensionScanPersistenceServiceTest {
         var outcome = svc.processCompletedScan(job, result, true, LocalDateTime.now());
 
         assertThat(outcome.checkResult()).isEqualTo(ScanCheckResult.CheckResult.QUARANTINE);
+    }
+
+    // ========== initializeScan: names as the registry spells them ==========
+
+    @Test
+    void initializeScan_storesTheNamesOfTheStoredNamespaceAndExtension() {
+        var namespace = new Namespace();
+        namespace.setName("own");
+        var extension = new Extension();
+        extension.setName("tool");
+        when(repositories.findNamespace("OWN")).thenReturn(namespace);
+        when(repositories.findExtension("Tool", namespace)).thenReturn(extension);
+        when(repositories.saveExtensionScan(any())).thenAnswer(call -> call.getArgument(0));
+
+        var scan = svc.initializeScan("OWN", "Tool", "1.0.0", "universal", null, new UserData());
+
+        assertThat(scan.getNamespaceName()).isEqualTo("own");
+        assertThat(scan.getExtensionName()).isEqualTo("tool");
+    }
+
+    @Test
+    void initializeScan_keepsTheUploadedExtensionName_onAFirstPublication() {
+        var namespace = new Namespace();
+        namespace.setName("own");
+        when(repositories.findNamespace("OWN")).thenReturn(namespace);
+        when(repositories.saveExtensionScan(any())).thenAnswer(call -> call.getArgument(0));
+
+        var scan = svc.initializeScan("OWN", "Tool", "1.0.0", "universal", null, new UserData());
+
+        assertThat(scan.getNamespaceName()).isEqualTo("own");
+        assertThat(scan.getExtensionName()).isEqualTo("Tool");
     }
 }
