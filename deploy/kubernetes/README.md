@@ -76,7 +76,7 @@ echo -n 'your-pat-token' | base64
 
 ### 2. Configure the Ingress hostname
 
-Edit `ingress.yaml` and replace `openvsx.example.com` with your actual domain. Update the `secretName` under `tls` to point to a valid TLS certificate Secret, or remove the `tls` block to disable HTTPS.
+Edit `ingress.yaml` and replace `openvsx.example.com` with your actual domain. Update the `secretName` under `tls` to point to a valid TLS certificate Secret, or remove the `tls` block to disable HTTPS. Set `ovsx.server.url` in `configmap.yaml` to the same address, e.g. `https://openvsx.example.com`.
 
 ### 3. Deploy
 
@@ -132,6 +132,7 @@ The server's Spring Boot configuration lives in the `openvsx-server-config` Conf
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `spring.datasource.url` | `jdbc:postgresql://postgresql:5432/openvsx` | Database connection URL |
+| `ovsx.server.url` | _(empty)_ | Public URL of the registry; leave it empty only for local development and testing |
 | `ovsx.elasticsearch.host` | `elasticsearch:9200` | Elasticsearch endpoint |
 | `ovsx.storage.local.directory` | `/tmp/extensions` | Local extension file storage path |
 | `ovsx.elasticsearch.clear-on-start` | `true` | Rebuild search index on startup |

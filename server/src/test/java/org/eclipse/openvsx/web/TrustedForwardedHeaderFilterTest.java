@@ -17,6 +17,8 @@ import java.util.function.Consumer;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -169,6 +171,33 @@ class TrustedForwardedHeaderFilterTest {
             request.addHeader(TrustedForwardedHeaderFilter.PREFIX, "/a,b");
 
             assertThat(baseUrl(request, config)).isEqualTo("https://example.com/a,b");
+        });
+    }
+
+    /**
+     * The prefix is appended right after the host, so anything but a path would change the host.
+     */
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+            ".evil.attacker.example",
+            "@evil.attacker.example",
+            ":8443@evil.attacker.example",
+            "//evil.attacker.example",
+            "/bad?query=1",
+            "/bad#fragment",
+            "/bad\\path",
+            "/bad path"
+        }
+    )
+    void ignoresAForwardedPrefixThatIsNotAPath(String prefix) {
+        withDefaults(config -> {
+            var request = request(TRUSTED_PROXY, "server", 8080, "http");
+            request.addHeader(TrustedForwardedHeaderFilter.HOST, "example.com");
+            request.addHeader(TrustedForwardedHeaderFilter.PROTO, "https");
+            request.addHeader(TrustedForwardedHeaderFilter.PREFIX, prefix);
+
+            assertThat(baseUrl(request, config)).isEqualTo("https://example.com");
         });
     }
 

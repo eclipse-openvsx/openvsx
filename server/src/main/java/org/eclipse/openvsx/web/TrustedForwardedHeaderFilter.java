@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -48,6 +49,9 @@ public class TrustedForwardedHeaderFilter extends OncePerRequestFilter {
     static final String PREFIX = "X-Forwarded-Prefix";
 
     private static final List<String> FORWARDED_HEADERS = List.of(HOST, PROTO, PREFIX);
+
+    // Appended right after the host, so anything but a path would change the host.
+    private static final Pattern PATH_PREFIX = Pattern.compile("/(?!/)[^\\\\?#\\s\\p{Cntrl}]*");
 
     private static final Logger logger = LoggerFactory.getLogger(TrustedForwardedHeaderFilter.class);
 
@@ -90,7 +94,8 @@ public class TrustedForwardedHeaderFilter extends OncePerRequestFilter {
             resolved.put(HOST, lastValue(request, HOST));
             resolved.put(PROTO, lastValue(request, PROTO));
             // Not comma separated: a path may contain a comma, so only whole header lines are candidates.
-            resolved.put(PREFIX, lastLine(request, PREFIX));
+            var prefix = lastLine(request, PREFIX);
+            resolved.put(PREFIX, prefix != null && PATH_PREFIX.matcher(prefix).matches() ? prefix : null);
         } else {
             FORWARDED_HEADERS.forEach(header -> resolved.put(header, null));
             logUntrusted(request);

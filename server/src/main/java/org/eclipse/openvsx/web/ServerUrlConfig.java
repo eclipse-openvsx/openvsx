@@ -21,6 +21,8 @@ import java.util.Locale;
 import jakarta.annotation.PostConstruct;
 import org.apache.commons.lang3.StringUtils;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
@@ -36,11 +38,13 @@ import org.springframework.security.web.util.matcher.IpAddressMatcher;
 @Configuration
 public class ServerUrlConfig {
 
+    private static final Logger logger = LoggerFactory.getLogger(ServerUrlConfig.class);
+
     /**
      * When set, the base URL is this and the {@code X-Forwarded-*} headers are ignored entirely.
      * <p>
      * Property: {@code ovsx.server.url}
-     * Default: empty - derive the base URL from the request
+     * Default: empty - derive the base URL from the request, for local development and testing only
      */
     @Value("${ovsx.server.url:}")
     String serverUrl;
@@ -84,6 +88,11 @@ public class ServerUrlConfig {
             scheme = uri.getScheme().toLowerCase(Locale.ROOT);
             hostAndPort = uri.getPort() == -1 ? uri.getHost() : uri.getHost() + ":" + uri.getPort();
             prefix = StringUtils.stripEnd(StringUtils.defaultString(uri.getPath()), "/");
+        } else {
+            logger.warn(
+                    "ovsx.server.url is not set, so the URLs in a response are derived from the headers of each"
+                            + " request. This is meant for local development and testing only. Set it to the URL"
+                            + " this registry is served at.");
         }
 
         var matchers = new ArrayList<IpAddressMatcher>();

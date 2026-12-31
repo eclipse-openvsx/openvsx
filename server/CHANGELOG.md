@@ -13,6 +13,7 @@ Releases up to and including v1.2.0 were backfilled from the GitHub release note
 ### Fixed
 
 - `/vscode/gallery/{namespace}/{extension}/latest` is cached under one key whatever the case of the names in the request, so a differently-cased URL, as VSCodium builds from the manifest, no longer serves the previous version for up to an hour after a publish ([#2522](https://github.com/eclipse-openvsx/openvsx/issues/2522))
+- An `X-Forwarded-Prefix` that is not a path starting with a single `/` is ignored; set `ovsx.server.url` on every registry that other people use, leaving it unset is meant for local development and testing only and now logs a warning on startup ([doc/configuration.md](../doc/configuration.md#server-url))
 
 ### Dependencies
 
