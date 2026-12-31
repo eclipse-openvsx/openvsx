@@ -295,9 +295,10 @@ public class ExtensionService {
         }
 
         var scan = repositories.findLatestExtensionScan(extVersion);
-        // Without a scan nothing vouches for the version, so only one that was public before may come back.
+        // Without a scan nothing vouches for the version, so only one that was public before may come back,
+        // under a former namespace too.
         if (scan == null) {
-            return repositories.wasReportedAsAvailable(extVersion);
+            return repositories.findLatestExtensionVersionChange(extVersion).isPresent();
         }
 
         // check if the scan has passed

@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 
 import jakarta.persistence.EntityManager;
 import org.jobrunr.scheduling.JobRequestScheduler;
@@ -304,11 +305,29 @@ class ExtensionServiceTest {
     void shouldReactivateAVersionWithoutScanThatWasPublicBefore() {
         var user = mockUser();
         var extVersion = mockInactiveVersionWithoutScan(user);
-        Mockito.when(repositories.wasReportedAsAvailable(extVersion)).thenReturn(true);
+        mockLatestChange(extVersion, ExtensionVersionState.INACTIVE);
 
         svc.reactivateExtensions(user);
 
         assertThat(extVersion.isActive()).isTrue();
+    }
+
+    @Test
+    void shouldReactivateAVersionWithoutScanThatWasPublicUnderAFormerNamespace() {
+        var user = mockUser();
+        var extVersion = mockInactiveVersionWithoutScan(user);
+        // renaming the namespace withdraws the old name and reports nothing new for an inactive version
+        mockLatestChange(extVersion, ExtensionVersionState.REMOVED);
+
+        svc.reactivateExtensions(user);
+
+        assertThat(extVersion.isActive()).isTrue();
+    }
+
+    private void mockLatestChange(ExtensionVersion extVersion, ExtensionVersionState state) {
+        var change = new ExtensionVersionChange();
+        change.setState(state);
+        Mockito.when(repositories.findLatestExtensionVersionChange(extVersion)).thenReturn(Optional.of(change));
     }
 
     private ExtensionVersion mockInactiveVersionWithoutScan(UserData user) {
