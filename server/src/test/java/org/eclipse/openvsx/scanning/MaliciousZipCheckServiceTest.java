@@ -281,12 +281,27 @@ class MaliciousZipCheckServiceTest {
         assertEquals("UNSAFE_PATH_DETECTED", result.failures().getFirst().ruleName());
     }
 
-    @Test
-    void check_handlesLongRunsOfDotsInLinearTime() throws Exception {
-        var names = IntStream.range(0, 50).mapToObj(i -> ".".repeat(65_000) + i).toArray(String[]::new);
-        TempFile extensionFile = createZipWithEntries("dots.vsix", names);
+    // 16,000 marks of each kind take quadratic time to normalize when they are in the wrong order.
+    @ParameterizedTest
+    @CsvSource({ ".,.", "\u0315,\u0300" })
+    void check_refusesOverlongNamesQuickly(String first, String second) throws Exception {
+        var longName = first.repeat(16_000) + second.repeat(16_000);
+        var names = IntStream.range(0, 50).mapToObj(i -> longName + i).toArray(String[]::new);
+        TempFile extensionFile = createZipWithEntries("long.vsix", names);
 
-        assertTimeout(Duration.ofSeconds(5), () -> service.check(createContext(extensionFile)));
+        var result = assertTimeout(Duration.ofSeconds(5), () -> service.check(createContext(extensionFile)));
+
+        assertEquals("UNSAFE_PATH_DETECTED", result.failures().getFirst().ruleName());
+    }
+
+    @Test
+    void check_limitsTheLengthOfAPathSegment() throws Exception {
+        var segment = "a".repeat(255);
+        var longest = createZipWithEntries("longest.vsix", "extension/" + segment + "/" + segment);
+        var tooLong = createZipWithEntries("too-long.vsix", "extension\\" + segment + "a\\b.js");
+
+        assertTrue(service.check(createContext(longest)).passed());
+        assertEquals("UNSAFE_PATH_DETECTED", service.check(createContext(tooLong)).failures().getFirst().ruleName());
     }
 
     @Test

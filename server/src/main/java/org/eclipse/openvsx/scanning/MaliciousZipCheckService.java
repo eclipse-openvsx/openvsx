@@ -21,6 +21,7 @@ import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.text.Normalizer;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -49,6 +50,7 @@ public class MaliciousZipCheckService implements PublishCheck {
     private static final Pattern WINDOWS_SHORT_NAME = Pattern
             .compile("(?:^|/)[^/.]{1,6}~\\d{1,6}(?:\\.[^/.]{0,3})?(?:/|$)");
 
+    private static final int MAX_SEGMENT_LEN = 255;
     private static final int CEN_LEN = 46;
     private static final int UTF8_FLAG = 0x800;
     private static final int EOCD_SIG = 0x06054b50;
@@ -78,12 +80,21 @@ public class MaliciousZipCheckService implements PublishCheck {
     public PublishCheck.Result check(Context context) {
         var path = context.extensionFile().getPath();
         try (var zipFile = new ZipFile(path.toFile())) {
+            // First, as it bounds the time the other checks need to normalize a name.
+            if (zipFile.stream().anyMatch(entry -> hasOverlongSegment(entry.getName()))) {
+                return PublishCheck.Result.fail(UNSAFE_PATH_RULE, UNSAFE_PATH_MESSAGE);
+            }
             return checkForExtraFields(zipFile).and(checkForDuplicateEntries(zipFile))
                     .and(checkForUnsafePaths(zipFile))
                     .and(checkCentralDirectory(path, zipFile.size()));
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to read extension zip file", e);
         }
+    }
+
+    // No common file system can store a longer name.
+    private static boolean hasOverlongSegment(String name) {
+        return Arrays.stream(name.split("[/\\\\]")).anyMatch(segment -> segment.length() > MAX_SEGMENT_LEN);
     }
 
     private PublishCheck.Result checkForExtraFields(ZipFile zipFile) {
