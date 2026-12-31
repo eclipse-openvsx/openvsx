@@ -17,7 +17,7 @@ cd "${SERVER_ROOT}"
 ./gradlew listDependencies --quiet
 
 # Maven's resolver logs to stdout by default. A JVM option, so it has to precede the alias.
-updates=$(jbang -Dorg.slf4j.simpleLogger.logFile=System.err toolbox@maveniverse versions --force-updates build/dependencies/list.txt --artifactVersionSelectorSpec="minor()" | grep -v "up to date" || true)
+updates=$(jbang eu.maveniverse.maven.plugins:toolbox:0.17.2:cli versions --force-updates build/dependencies/list.txt --artifactVersionSelectorSpec="minor()" | grep -v "up to date" || true)
 
 if [ -z "${updates}" ]; then
     echo "All dependencies are up to date."
