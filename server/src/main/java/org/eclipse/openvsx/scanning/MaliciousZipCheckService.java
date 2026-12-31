@@ -19,7 +19,10 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
+import java.text.Normalizer;
 import java.util.HashSet;
+import java.util.Locale;
+import java.util.regex.Pattern;
 import java.util.zip.ZipFile;
 
 import org.springframework.core.annotation.Order;
@@ -40,6 +43,10 @@ public class MaliciousZipCheckService implements PublishCheck {
     private static final String UNSAFE_PATH_MESSAGE = "extension file contains zip entries with a suspicious path";
     private static final String AMBIGUOUS_DIRECTORY_RULE = "AMBIGUOUS_CENTRAL_DIRECTORY";
     private static final String AMBIGUOUS_DIRECTORY_MESSAGE = "extension file contains an ambiguous zip central directory";
+
+    // An 8.3 alias such as PACKAG~1.JSO opens the file with the long name on Windows.
+    private static final Pattern WINDOWS_SHORT_NAME = Pattern
+            .compile("(?:^|/)[^/.]{1,6}~\\d{1,6}(?:\\.[^/.]{0,3})?(?:/|$)");
 
     private static final int EOCD_SIG = 0x06054b50;
     private static final int EOCD_LEN = 22;
@@ -91,27 +98,43 @@ public class MaliciousZipCheckService implements PublishCheck {
         var entries = zipFile.entries();
         while (entries.hasMoreElements()) {
             var name = entries.nextElement().getName();
-            // We normalize the filename to account for potential parsing differentials.
-            // yauzl which is used by VS Code to extract vsix archives, silently normalizes
-            // backslash characters to forward slashes, so we reject any extension that contains
-            // duplicate filenames after normalization to avoid any potential issue.
-            var normalizedName = Path.of(name).normalize().toString().replaceAll("\\\\+", "/").replaceAll("/+", "/");
-            if (!seen.add(normalizedName)) {
+            if (!seen.add(extractedPath(name))) {
                 return PublishCheck.Result.fail(DUPLICATE_ENTRIES_RULE, DUPLICATE_ENTRIES_MESSAGE);
             }
         }
         return PublishCheck.Result.pass();
     }
 
+    /**
+     * Returns a key that is equal for all names an editor may extract to the same file: yauzl turns backslashes
+     * into slashes, Windows ignores trailing dots and spaces, and Windows and macOS ignore case.
+     */
+    private static String extractedPath(String name) {
+        var path = Path.of(name.replace('\\', '/')).normalize().toString()
+                // The lookbehind keeps this linear for a long run of dots.
+                .replaceAll("(?<![. ])[. ]++(?=/|$)", "")
+                .replaceAll("/+", "/");
+        // Upper case first: some characters, like the long s, only fold to their ASCII letter that way.
+        return Normalizer.normalize(path, Normalizer.Form.NFC).toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
+    }
+
     private PublishCheck.Result checkForUnsafePaths(ZipFile zipFile) {
         var entries = zipFile.entries();
         while (entries.hasMoreElements()) {
             var name = entries.nextElement().getName();
-            if (!ArchiveUtil.isSafePath(name)) {
+            if (!ArchiveUtil.isSafePath(name) || isOutsideExtensionFolder(name)
+                    || WINDOWS_SHORT_NAME.matcher(extractedPath(name)).find()) {
                 return PublishCheck.Result.fail(UNSAFE_PATH_RULE, UNSAFE_PATH_MESSAGE);
             }
         }
         return PublishCheck.Result.pass();
+    }
+
+    // VS Code strips the prefix "extension" without requiring a slash, so extensionfoo.js is extracted as foo.js.
+    private static boolean isOutsideExtensionFolder(String name) {
+        return name.startsWith("extension")
+                && !name.replace('\\', '/').startsWith("extension/")
+                && !name.equals("extension.vsixmanifest");
     }
 
     /**

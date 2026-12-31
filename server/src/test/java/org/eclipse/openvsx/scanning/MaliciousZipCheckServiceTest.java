@@ -19,6 +19,8 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.stream.IntStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -31,6 +33,8 @@ import org.apache.commons.compress.archivers.zip.ZipExtraField;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.eclipse.openvsx.entities.ExtensionScan;
 import org.eclipse.openvsx.entities.UserData;
@@ -176,7 +180,87 @@ class MaliciousZipCheckServiceTest {
         assertEquals("DUPLICATE_NORMALIZED_ENTRIES", result.failures().getFirst().ruleName());
     }
 
+    // The separators have to be unified before the dot segments are resolved: yauzl does both.
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+            "extension\\.\\package.json",
+            "extension/.\\package.json",
+            "extension/Package.json",
+            "Extension/package.json",
+            "extension/package.j\u017Fon",
+            "extension/package.json.",
+            "extension/package.json ",
+            "extension/. /package.json"
+        }
+    )
+    void check_failsWhenEntriesExtractToTheSameFile(String duplicate) throws Exception {
+        TempFile extensionFile = createZipWithEntries("same-file.vsix", "extension/package.json", duplicate);
+
+        var result = service.check(createContext(extensionFile));
+
+        assertEquals(1, result.failures().size());
+        assertEquals("DUPLICATE_NORMALIZED_ENTRIES", result.failures().getFirst().ruleName());
+    }
+
+    @Test
+    void check_failsWhenEntriesDifferInUnicodeNormalization() throws Exception {
+        TempFile extensionFile = createZipWithEntries(
+                "unicode.vsix",
+                "extension/caf\u00E9.js",
+                "extension/cafe\u0301.js");
+
+        var result = service.check(createContext(extensionFile));
+
+        assertEquals(1, result.failures().size());
+        assertEquals("DUPLICATE_NORMALIZED_ENTRIES", result.failures().getFirst().ruleName());
+    }
+
     // --- Unsafe paths checks ---
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+            "extensionpackage.json",
+            "extension.js",
+            "extension/package.json::$DATA",
+            "extension/PACKAG~1.JSO",
+            "extension/DIST~1/main.js",
+            "extension\\..\\..\\pwned.txt"
+        }
+    )
+    void check_failsWhenEditorsWouldRedirectTheEntry(String name) throws Exception {
+        TempFile extensionFile = createZipWithEntries("redirected.vsix", "extension/package.json", name);
+
+        var result = service.check(createContext(extensionFile));
+
+        assertEquals(1, result.failures().size());
+        assertEquals("UNSAFE_PATH_DETECTED", result.failures().getFirst().ruleName());
+    }
+
+    @Test
+    void check_handlesLongRunsOfDotsInLinearTime() throws Exception {
+        var names = IntStream.range(0, 50).mapToObj(i -> ".".repeat(65_000) + i).toArray(String[]::new);
+        TempFile extensionFile = createZipWithEntries("dots.vsix", names);
+
+        assertTimeout(Duration.ofSeconds(5), () -> service.check(createContext(extensionFile)));
+    }
+
+    @Test
+    void check_passesForUsualPackageLayout() throws Exception {
+        TempFile extensionFile = createZipWithEntries(
+                "layout.vsix",
+                "extension.vsixmanifest",
+                "[Content_Types].xml",
+                "extension/",
+                "extension/package.json",
+                "extension/dist/package.json",
+                "extension/.vscodeignore",
+                "extension/lib~1.2.3/main.js",
+                "extension/extension.js");
+
+        assertTrue(service.check(createContext(extensionFile)).passed());
+    }
 
     @Test
     void check_failsWhenAbsolutePathIsFound() throws Exception {

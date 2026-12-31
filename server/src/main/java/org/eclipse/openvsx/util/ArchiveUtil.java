@@ -151,21 +151,25 @@ public final class ArchiveUtil {
      *     <li>paths containing a null byte</li>
      *     <li>absolute paths</li>
      *     <li>paths containing traversal patterns</li>
+     *     <li>paths containing a colon</li>
      * </ul>
+     * A backslash is treated as a separator, since editors do so on every platform.
      */
-    public static boolean isSafePath(String filePath) {
+    public static boolean isSafePath(String entryName) {
+        var filePath = entryName.replace('\\', '/');
+
         // 1. Null byte injection
         if (filePath.contains("\0")) {
             return false;
         }
 
         // 2. Absolute paths (Unix and Windows)
-        if (filePath.startsWith("/") || filePath.startsWith("\\")) {
+        if (filePath.startsWith("/")) {
             return false;
         }
 
-        // 3. Windows drive letters (e.g. C:\, D:/)
-        if (filePath.length() >= 2 && Character.isLetter(filePath.charAt(0)) && filePath.charAt(1) == ':') {
+        // 3. Windows drive letters (e.g. C:\, D:/) and NTFS streams (e.g. package.json::$DATA)
+        if (filePath.contains(":")) {
             return false;
         }
 
@@ -181,8 +185,7 @@ public final class ArchiveUtil {
 
             // 5. Suspicious segments (defense-in-depth, catches obfuscated variants)
             for (Path segment : entryPath) {
-                String seg = segment.toString();
-                if (seg.equals("..") || seg.startsWith("..\\") || seg.startsWith("../")) {
+                if (segment.toString().equals("..")) {
                     return false;
                 }
             }
