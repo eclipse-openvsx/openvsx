@@ -243,6 +243,8 @@ String directChildText(Element parent, String tagName) {
 String runToolbox(String... args) throws Exception {
     var command = new ArrayList<String>();
     command.add("jbang");
+    // Maven's resolver logs to stdout by default. A JVM option, so it has to precede the alias.
+    command.add("-Dorg.slf4j.simpleLogger.logFile=System.err");
     command.add("toolbox@maveniverse");
     for (String arg : args) {
         command.add(arg);
