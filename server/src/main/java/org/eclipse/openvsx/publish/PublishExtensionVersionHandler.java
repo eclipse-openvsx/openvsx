@@ -31,6 +31,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.hibernate.exception.ConstraintViolationException;
 import org.jobrunr.scheduling.JobRequestScheduler;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.retry.RetryPolicy;
@@ -151,7 +152,8 @@ public class PublishExtensionVersionHandler {
             ExtensionProcessor processor,
             AuthenticatedUser au,
             LocalDateTime timestamp,
-            boolean checkDependencies
+            boolean checkDependencies,
+            @Nullable ExtensionScan scan
     ) {
         // Extract extension metadata from its manifest
         var extVersion = createExtensionVersion(processor, au, timestamp);
@@ -174,6 +176,15 @@ public class PublishExtensionVersionHandler {
             extVersion.setSignatureKeyPair(repositories.findActiveKeyPair());
         }
 
+        // Scans are matched to versions by name, so use the registered spelling, not the one of the upload.
+        // Saved in this transaction, so that the version never exists without its scan.
+        if (scan != null) {
+            var extension = extVersion.getExtension();
+            scan.setNamespaceName(extension.getNamespace().getName());
+            scan.setExtensionName(extension.getName());
+            repositories.saveExtensionScan(scan);
+        }
+
         return extVersion;
     }
 
@@ -185,7 +196,7 @@ public class PublishExtensionVersionHandler {
      * Callers publishing with scanning enabled have to invoke this before validating or scanning the
      * package, as neither is of any use for a package that can not be published in the first place.
      * The checks are repeated by {@link #createExtensionVersion(ExtensionProcessor, AuthenticatedUser,
-     * LocalDateTime, boolean)}, which enforces them while holding the extension lock.
+     * LocalDateTime, boolean, ExtensionScan)}, which enforces them while holding the extension lock.
      *
      * @throws ErrorResultException if the extension version can not be published
      */

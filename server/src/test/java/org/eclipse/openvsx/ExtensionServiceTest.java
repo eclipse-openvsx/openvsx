@@ -418,7 +418,12 @@ class ExtensionServiceTest {
         assertNonUtf8ManifestRejected();
         Mockito.verify(scanService, Mockito.never()).initializeScan(Mockito.any(), Mockito.any());
         Mockito.verify(publishHandler, Mockito.never())
-                .createExtensionVersion(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
+                .createExtensionVersion(
+                        Mockito.any(),
+                        Mockito.any(),
+                        Mockito.any(),
+                        Mockito.anyBoolean(),
+                        Mockito.any());
     }
 
     private void assertNonUtf8ManifestRejected() {
