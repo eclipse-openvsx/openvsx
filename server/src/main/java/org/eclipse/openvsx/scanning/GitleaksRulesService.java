@@ -41,7 +41,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.dataformat.toml.TomlMapper;
 
 import org.eclipse.openvsx.cache.jedis.JedisClusterChannelListener;
-import org.eclipse.openvsx.migration.HandlerJobRequest;
+import org.eclipse.openvsx.jobs.HandlerJobRequest;
 
 /**
  * Manages gitleaks secret detection rules: generation, scheduled refresh, and Redis sync.

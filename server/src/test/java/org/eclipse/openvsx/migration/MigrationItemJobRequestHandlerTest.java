@@ -25,6 +25,7 @@ import org.springframework.data.domain.SliceImpl;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import org.eclipse.openvsx.entities.MigrationItem;
+import org.eclipse.openvsx.jobs.HandlerJobRequest;
 import org.eclipse.openvsx.repositories.RepositoryService;
 import org.eclipse.openvsx.settings.ReadOnlySetting;
 
