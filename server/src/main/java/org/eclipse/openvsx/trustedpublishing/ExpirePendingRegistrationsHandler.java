@@ -18,7 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import org.eclipse.openvsx.migration.HandlerJobRequest;
+import org.eclipse.openvsx.jobs.HandlerJobRequest;
 import org.eclipse.openvsx.settings.ReadOnlySetting;
 
 @Component

@@ -28,6 +28,7 @@ import org.springframework.stereotype.Component;
 import org.eclipse.openvsx.admin.RemoveFileJobRequest;
 import org.eclipse.openvsx.entities.ExtensionVersion;
 import org.eclipse.openvsx.entities.FileResource;
+import org.eclipse.openvsx.jobs.HandlerJobRequest;
 import org.eclipse.openvsx.repositories.RepositoryService;
 
 import static org.eclipse.openvsx.entities.FileResource.DOWNLOAD_SIG;

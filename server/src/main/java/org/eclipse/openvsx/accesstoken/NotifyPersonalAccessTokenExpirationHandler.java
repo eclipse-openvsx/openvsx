@@ -19,7 +19,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
-import org.eclipse.openvsx.migration.HandlerJobRequest;
+import org.eclipse.openvsx.jobs.HandlerJobRequest;
 import org.eclipse.openvsx.repositories.RepositoryService;
 import org.eclipse.openvsx.settings.ReadOnlySetting;
 import org.eclipse.openvsx.util.TimeUtil;

@@ -23,6 +23,7 @@ import org.springframework.boot.context.event.ApplicationStartedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
+import org.eclipse.openvsx.jobs.HandlerJobRequest;
 import org.eclipse.openvsx.util.UUIDService;
 
 @Component

@@ -17,7 +17,7 @@ import org.springframework.boot.context.event.ApplicationStartedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
-import org.eclipse.openvsx.migration.HandlerJobRequest;
+import org.eclipse.openvsx.jobs.HandlerJobRequest;
 
 @Component
 public class ScheduleTrustedPublishingJobs {

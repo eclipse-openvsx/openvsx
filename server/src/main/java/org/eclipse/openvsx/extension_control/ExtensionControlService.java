@@ -36,7 +36,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import org.eclipse.openvsx.cache.CacheService;
 import org.eclipse.openvsx.entities.UserData;
-import org.eclipse.openvsx.migration.HandlerJobRequest;
+import org.eclipse.openvsx.jobs.HandlerJobRequest;
 import org.eclipse.openvsx.repositories.RepositoryService;
 import org.eclipse.openvsx.search.SearchUtilService;
 import org.eclipse.openvsx.util.ExtensionId;
